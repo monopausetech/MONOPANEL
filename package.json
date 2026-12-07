@@ -1,0 +1,29 @@
+{
+  "name": "monopanel",
+  "version": "1.0.0",
+  "description": "Self-hosted hosting control panel: websites, apps, VPS containers, databases, terminal",
+  "main": "server/index.js",
+  "private": true,
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "MP_DRY_RUN=1 MP_DATA_DIR=./data PORT=7080 node server/index.js",
+    "admin": "node server/cli.js"
+  },
+  "engines": {
+    "node": ">=18.17"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "bcryptjs": "^3.0.3",
+    "better-sqlite3": "^13.2.0",
+    "codemirror": "^5.65.21",
+    "express": "^4.22.3",
+    "lucide-static": "^1.88.0",
+    "multer": "^1.4.5-lts.2",
+    "node-pty": "^1.1.0",
+    "qrcode": "^1.5.4",
+    "ws": "^8.23.1"
+  }
+}
