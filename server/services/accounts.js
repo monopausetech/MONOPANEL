@@ -59,7 +59,9 @@ async function setLinuxPasswordHash(u, hash) {
 
 // Create the Linux side of an account.
 async function provisionLinux(u, { shell, password }) {
-  await run('useradd', ['-m', '-d', home(u), '-s', jail.loginShell(shell), '-U', '-K', 'UMASK=027', u]);
+  // A leftover group from an earlier account with the same name (e.g. kept because www-data was a member) is reused.
+  const grp = await run('getent', ['group', u], { allowFail: true });
+  await run('useradd', ['-m', '-d', home(u), '-s', jail.loginShell(shell), ...(grp.code === 0 && grp.stdout.trim() ? ['-g', u] : ['-U']), '-K', 'UMASK=027', u]);
   await run('chmod', ['750', home(u)]);
   await run('usermod', ['-aG', u, 'www-data']);
   if (password) await setLinuxPassword(u, password);
@@ -101,7 +103,7 @@ function byUsername(u) { return db.prepare('SELECT * FROM users WHERE username =
 
 async function setPassword(user, password) {
   v.password(password);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await auth.hashPassword(password), user.id);
+  db.prepare(`UPDATE users SET password_hash = ?, password_changed_at = datetime('now') WHERE id = ?`).run(await auth.hashPassword(password), user.id);
   if (user.linux_user) await setLinuxPassword(user.linux_user, password);
 }
 
@@ -162,7 +164,9 @@ async function terminate(user, log = () => {}) {
   await lazy('email').sync();
   await lazy('ftp').sync();
   await lazy('dns').reconfig().catch(() => {});
+  await run('gpasswd', ['-d', 'www-data', u], { allowFail: true });
   await run('userdel', ['-r', '-f', u], { allowFail: true });
+  await run('groupdel', [u], { allowFail: true }); // userdel keeps the group while www-data is a member
   log('Account removed');
 }
 
@@ -195,6 +199,18 @@ function summary(user) {
   };
 }
 
+// Feature Manager: a package can switch individual tools off.
+const FEATURES = {
+  filemanager: 'File Manager', ftp: 'FTP / File Transfer accounts', email: 'Email', databases: 'Databases', phpmyadmin: 'phpMyAdmin',
+  dns: 'Zone Editor (DNS)', ssl: 'SSL/TLS', backups: 'Backups', git: 'Git™ Version Control', apps: 'Node.js & Python apps', wordpress: 'WordPress installer',
+  cron: 'Cron jobs', terminal: 'Terminal', ssh: 'SSH access & keys', vps: 'VPS servers', api: 'API tokens', ai: 'AI Assistant', metrics: 'Metrics & logs',
+};
+function disabledFeatures(user) {
+  const pkg = getPackage(user);
+  try { return (JSON.parse(pkg.features || '[]') || []).filter((f) => FEATURES[f]); } catch (_) { return []; }
+}
+function featureOn(user, f) { return !disabledFeatures(user).includes(f); }
+
 function publicUser(u) {
   if (!u) return null;
   const { password_hash, totp_secret, ...rest } = u;
@@ -202,6 +218,7 @@ function publicUser(u) {
 }
 
 module.exports = {
+  FEATURES, disabledFeatures, featureOn,
   create, getUser, byUsername, setPassword, changePackage, suspend, unsuspend, terminate, refreshUsage, summary,
   getPackage, checkLimit, checkDisk, publicUser, home, linuxIds, provisionLinux, setLinuxPasswordHash, bandwidthUsed,
 };

@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# MonoPanel remote deploy — runs ON the VPS (deploy.bat / deploy.sh call it over SSH).
+#
+#   MP_MODE=auto     install if MonoPanel is not on this server yet, otherwise update it (default)
+#   MP_MODE=install  run the full installer (safe to re-run)
+#   MP_MODE=update   pull the latest code from GitHub and restart the panel
+#   MP_MODE=watch    follow an install that is running in the background
+#   MP_MODE=status   show versions and service health
+#   MP_MODE=logs     show the last panel log lines
+#   MP_MODE=creds    show the admin login printed by the installer
+#   MP_MODE=reset-admin  set a new random password for the first administrator
+#
+# Other settings are passed straight to install.sh (MP_HOSTNAME, MP_EMAIL, MP_ADMIN_USER, MP_NO_VPS ...).
+set -euo pipefail
+
+REPO="${MP_REPO:-https://github.com/monopausetech/MONOPANEL.git}"
+BRANCH="${MP_BRANCH:-main}"
+MODE="${MP_MODE:-auto}"
+SRC="${MP_SRC:-/root/monopanel-src}"
+APP="${MP_APP:-/opt/monopanel}"
+LOG="${MP_LOG:-/root/monopanel-install.log}"
+
+c_b=$'\e[1m'; c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_0=$'\e[0m'
+say()  { echo "${c_b}==> $*${c_0}"; }
+ok()   { echo "${c_ok}  ✔ $*${c_0}"; }
+warn() { echo "${c_warn}  ! $*${c_0}"; }
+die()  { echo "${c_err}  ✖ $*${c_0}" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || die "Run as root (or a sudo user)."
+. /etc/os-release 2>/dev/null || true
+[ "${ID:-}" = ubuntu ] || warn "MonoPanel is built for Ubuntu 22.04/24.04 (this is ${PRETTY_NAME:-unknown})."
+
+installed() { [ -f /etc/monopanel/panel.env ] && [ -f "$APP/server/index.js" ]; }
+svc_restart() { if [ -d /run/systemd/system ]; then systemctl restart monopanel; else (cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && pkill -f "node server/index.js" || true; nohup node server/index.js >/var/log/monopanel.log 2>&1 &); fi; }
+version() { node -p "require('$APP/package.json').version" 2>/dev/null || echo "?"; }
+
+ensure_git() {
+  if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+    say "Installing git and curl"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq && apt-get install -y -qq git curl ca-certificates >/dev/null
+  fi
+}
+
+fetch_source() {
+  ensure_git
+  if [ -d "$SRC/.git" ]; then
+    say "Updating source in $SRC ($BRANCH)"
+    git -C "$SRC" remote set-url origin "$REPO"
+    git -C "$SRC" fetch --depth 1 origin "$BRANCH"
+    git -C "$SRC" reset --hard "origin/$BRANCH" >/dev/null
+  else
+    say "Downloading MonoPanel from $REPO ($BRANCH)"
+    rm -rf "$SRC"
+    git clone --depth 1 --branch "$BRANCH" "$REPO" "$SRC"
+  fi
+  ok "Source at $(git -C "$SRC" log -1 --format='%h %s' | cut -c1-80)"
+}
+
+# Print the install log as it grows until the installer writes its exit marker.
+follow() {
+  local n=0 total code
+  [ -f "$LOG" ] || die "No install is running and no log exists ($LOG)."
+  while :; do
+    total=$(wc -l < "$LOG")
+    if [ "$total" -gt "$n" ]; then sed -n "$((n + 1)),${total}p" "$LOG" | grep -av '^__MP_EXIT__=' || true; n=$total; fi
+    grep -aq '^__MP_EXIT__=' "$LOG" && break
+    if ! pgrep -f "$SRC/install.sh" >/dev/null 2>&1 && ! grep -aq '^__MP_EXIT__=' "$LOG"; then sleep 3; grep -aq '^__MP_EXIT__=' "$LOG" || { warn "The installer stopped without finishing."; return 1; }; fi
+    sleep 2
+  done
+  code=$(grep -ao '^__MP_EXIT__=[0-9]*' "$LOG" | tail -1 | cut -d= -f2)
+  return "${code:-1}"
+}
+
+do_install() {
+  if pgrep -f "$SRC/install.sh" >/dev/null 2>&1; then
+    warn "An install is already running — showing its progress."
+    follow; exit $?
+  fi
+  fetch_source
+  say "Running the MonoPanel installer (10–20 minutes on a fresh server)"
+  echo "  It runs in the background on the server: if this window closes, it keeps going."
+  echo "  Re-run the deploy and choose “Watch install” to follow it again."
+  export MP_NONINTERACTIVE=1 MP_UPDATE_REPO="${MP_UPDATE_REPO:-$REPO}"
+  : > "$LOG"; chmod 600 "$LOG"   # root-only: it contains the first admin password
+  setsid bash -c "bash '$SRC/install.sh'; echo \"__MP_EXIT__=\$?\"" >> "$LOG" 2>&1 < /dev/null &
+  sleep 1
+  follow; exit $?
+}
+
+do_update() {
+  installed || die "MonoPanel is not installed here yet — run the deploy in install mode."
+  ensure_git
+  local before after
+  before="$(version)"
+  say "Updating MonoPanel $before from $REPO ($BRANCH)"
+  cd "$APP"
+  if [ ! -d .git ]; then git init -q; fi
+  git remote remove origin >/dev/null 2>&1 || true
+  git remote add origin "$REPO"
+  git fetch --depth 50 origin "$BRANCH"
+  local prev; prev="$(git rev-parse --verify -q HEAD || true)"
+  git reset --hard "origin/$BRANCH" >/dev/null
+  ok "Code at $(git log -1 --format='%h %s' | cut -c1-80)"
+  say "Installing dependencies"
+  if ! npm ci --omit=dev --no-audit --no-fund >/tmp/mp-npm.log 2>&1; then
+    tail -20 /tmp/mp-npm.log
+    if [ -n "$prev" ]; then warn "npm failed — rolling back to ${prev:0:7}"; git reset --hard "$prev" >/dev/null; npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true; svc_restart; fi
+    die "Update failed (see above). The previous version is still running."
+  fi
+  [ -f scripts/post-update.sh ] && { say "Applying configuration changes"; bash scripts/post-update.sh || warn "post-update reported a problem"; }
+  node server/cli.js set update_repo "$REPO" >/dev/null 2>&1 || true
+  node server/cli.js set update_branch "$BRANCH" >/dev/null 2>&1 || true
+  svc_restart
+  sleep 3
+  after="$(version)"
+  if curl -fsS --max-time 5 http://127.0.0.1:7080/api/meta >/dev/null 2>&1; then ok "MonoPanel $after is running (was $before)"; else warn "The panel did not answer yet — check: journalctl -u monopanel -n 50"; fi
+}
+
+do_status() {
+  if ! installed; then warn "MonoPanel is not installed on this server."; return; fi
+  echo "  MonoPanel version: $(version) ($(git -C "$APP" log -1 --format='%h, %cr' 2>/dev/null || echo 'no git'))"
+  echo "  Hostname:          $(node -e "process.chdir('$APP');console.log(require('./server/lib/settings').get('hostname'))" 2>/dev/null)"
+  for s in monopanel nginx apache2 mariadb postfix dovecot named pure-ftpd rspamd fail2ban incus; do
+    if [ -d /run/systemd/system ]; then st="$(systemctl is-active "$s" 2>/dev/null || true)"; else st="?"; fi
+    printf '  %-18s %s\n' "$s" "$st"
+  done
+  df -h / | tail -1 | awk '{print "  Disk /:             "$3" used of "$2" ("$5")"}'
+  free -h | awk '/^Mem/{print "  Memory:            "$3" used of "$2}'
+}
+
+case "$MODE" in
+  auto)        if installed; then do_update; else do_install; fi ;;
+  install)     do_install ;;
+  update)      do_update ;;
+  status)      do_status ;;
+  watch)       follow ;;
+  logs)        if [ -d /run/systemd/system ]; then journalctl -u monopanel -n 80 --no-pager; else tail -n 80 /var/log/monopanel.log; fi ;;
+  creds)       if [ -f "$LOG" ]; then grep -aE "Admin \(WHM|Accounts \(cPanel|Webmail|Admin login|Nameservers|webhook|hooks/update" "$LOG" | sed 's/\x1b\[[0-9;]*m//g'; else warn "No install log found ($LOG)."; fi ;;
+  reset-admin) installed || die "MonoPanel is not installed."
+               U="${MP_ADMIN_USER:-admin}"; P="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 16)"
+               (cd "$APP" && node server/cli.js reset-password "$U" "$P" >/dev/null && node server/cli.js disable-2fa "$U" >/dev/null) || die "Could not reset — is \"$U\" the admin username?"
+               ok "New login for $U: ${c_b}$P${c_0}   (two-step verification was turned off; turn it back on after logging in)" ;;
+  *)           die "Unknown MP_MODE: $MODE" ;;
+esac

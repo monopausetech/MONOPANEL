@@ -361,7 +361,7 @@ async function ensureGlobal() {
   mkdirp(`${ETC}/htpasswd`, 0o750);
   if (!DRY) { try { const gid = Number((await run('id', ['-g', 'www-data'])).stdout.trim()); fs.chownSync(`${ETC}/htpasswd`, 0, gid); fs.chmodSync(ETC, 0o755); } catch (_) {} }
   const conf = `# Managed by MonoPanel
-log_format mp_bw '$host $bytes_sent';
+log_format mp_bw '$host $bytes_sent $remote_addr';
 map $http_upgrade $mp_connection_upgrade { default upgrade; '' close; }
 server_names_hash_bucket_size 128;
 client_max_body_size ${settings.get('upload_limit_mb') || 256}m;

@@ -13,49 +13,21 @@ import * as adminV from './views/admin.js';
 import * as mailV from './views/mailmore.js';
 import * as webV from './views/webtools.js';
 
-// ---------- Tool catalogue (cPanel-style home groups) ----------
-export const USER_GROUPS = [
-  { id: 'files', title: 'Files', colors: ['#2f80ed', '#1c9ad6', '#3c6fd8', '#14a39a', '#5b5fc7'], tools: [
-    ['File Manager', 'folder-open', '#/files'], ['Disk Usage', 'hard-drive', '#/disk'], ['FTP Accounts', 'server', '#/ftp'],
-    ['Backup', 'database-backup', '#/backups'], ['Git™ Version Control', 'git-branch', '#/git']] },
-  { id: 'databases', title: 'Databases', colors: ['#f2994a', '#e07b24', '#d66b1e', '#c45c1a'], tools: [
-    ['MySQL® Databases', 'database', '#/databases'], ['MySQL® Database Wizard', 'wand-sparkles', '#/db-wizard'],
-    ['phpMyAdmin', 'table-2', '@phpmyadmin', true], ['Remote MySQL®', 'network', '#/remote-mysql']] },
-  { id: 'domains', title: 'Domains', colors: ['#27ae60', '#1f9d55', '#2c9f6b', '#178a64'], tools: [
-    ['Domains', 'globe', '#/domains'], ['Redirects', 'arrow-right-left', '#/redirects'], ['Zone Editor', 'list', '#/zone-editor'], ['Subdomains', 'git-fork', '#/domains?add=sub'], ['Aliases', 'link', '#/domains?add=alias']] },
-  { id: 'email', title: 'Email', colors: ['#eb5757', '#d64545', '#e0663f', '#c9474f', '#b9415f'], tools: [
-    ['Email Accounts', 'mail', '#/email'], ['Forwarders', 'forward', '#/forwarders'], ['Email Routing', 'route', '#/email-routing'], ['Autoresponders', 'message-square-reply', '#/autoresponders'],
-    ['Email Filters', 'filter', '#/email-filters'], ['Spam Filters', 'shield-ban', '#/spam'], ['Track Delivery', 'mail-search', '#/track-delivery'], ['Email Deliverability', 'mail-check', '#/deliverability'], ['Webmail', 'inbox', '@webmail', true]] },
-  { id: 'metrics', title: 'Metrics', colors: ['#9b51e0', '#8a44d1', '#7b3fc4', '#6c3bb5'], tools: [
-    ['Visitors', 'users', '#/visitors'], ['Errors', 'triangle-alert', '#/errors'], ['Bandwidth', 'chart-column', '#/bandwidth'], ['Raw Access', 'file-down', '#/raw-access'], ['Resource Usage', 'gauge', '#/resources']] },
-  { id: 'security', title: 'Security', colors: ['#2d9cdb', '#2386c0', '#1f77ab', '#1b6a99', '#175b85'], tools: [
-    ['SSL/TLS Status', 'shield-check', '#/ssl'], ['SSH Access', 'key-round', '#/ssh'], ['IP Blocker', 'ban', '#/ipblocker'],
-    ['Directory Privacy', 'lock', '#/privacy'], ['Hotlink Protection', 'link-2-off', '#/hotlink'], ['Two-Factor Authentication', 'fingerprint', '#/2fa']] },
-  { id: 'software', title: 'Software', colors: ['#0f9d8a', '#13897a', '#2b8a6e', '#3b7f5f', '#4a7451', '#16766b'], tools: [
-    ['MultiPHP Manager', 'layers', '#/multiphp'], ['MultiPHP INI Editor', 'sliders-horizontal', '#/phpini'], ['Setup Node.js App', 'hexagon', '#/apps/node'],
-    ['Setup Python App', 'code', '#/apps/python'], ['Laravel Manager', 'flame', '#/laravel'], ['WordPress Installer', 'rocket', '#/wordpress']] },
-  { id: 'vps', title: 'VPS Servers', colors: ['#334e8c', '#28407a'], tools: [['VPS Manager', 'boxes', '#/vps'], ['Create a VPS', 'circle-plus', '#/vps?create=1']] },
-  { id: 'advanced', title: 'Advanced', colors: ['#4f5d75', '#5b6b84', '#475569', '#3f4b5e'], tools: [
-    ['Terminal', 'terminal', '#/terminal'], ['Cron Jobs', 'calendar-clock', '#/cron'], ['Indexes', 'list-tree', '#/indexes'], ['Error Pages', 'file-warning', '#/error-pages'], ['Process Manager', 'cpu', '#/processes'], ['Jobs & Logs', 'list-checks', '#/jobs']] },
-  { id: 'prefs', title: 'Preferences', colors: ['#6b7280', '#64748b'], tools: [['Password & Security', 'lock-keyhole', '#/password'], ['Contact Information', 'at-sign', '#/contact']] },
-];
+import * as newV from './views/newtools.js';
+import { USER_GROUPS, ADMIN_NAV, RESELLER_NAV } from './catalog.js';
+import { applyDisplay, uiTheme, renderMeridianShell, setActive, bindPaletteKeys, switchTheme, canUse } from './meridian/shell.js';
+import * as merDash from './meridian/dashboard.js';
+import * as merWeb from './meridian/websites.js';
+import * as merHubs from './meridian/hubs.js';
+
+export { USER_GROUPS, ADMIN_NAV, RESELLER_NAV };
 
 const USER_NAV = [
-  ['Tools', 'layout-grid', '#/'], ['File Manager', 'folder-open', '#/files'], ['Domains', 'globe', '#/domains'], ['Email Accounts', 'mail', '#/email'],
+  ['Tools', 'layout-grid', '#/'], ['File Manager', 'folder-open', '#/files'], ['Domains', 'globe', '#/domains'], ['Email Accounts', 'mail', '#/email-accounts'],
   ['Databases', 'database', '#/databases'], ['SSL/TLS', 'shield-check', '#/ssl'], ['VPS Manager', 'boxes', '#/vps'], ['Terminal', 'terminal', '#/terminal'], ['Jobs & Logs', 'list-checks', '#/jobs'],
-];
-export const ADMIN_NAV = [
-  ['Server', [['Dashboard', 'gauge', '#/'], ['Service Manager', 'server-cog', '#/services'], ['Terminal', 'terminal', '#/terminal'], ['File Manager', 'folder-tree', '#/files']]],
-  ['Accounts', [['List Accounts', 'users', '#/accounts'], ['Create Account', 'user-plus', '#/accounts/new'], ['Packages', 'package', '#/packages'], ['Resellers', 'briefcase', '#/resellers'], ['cPanel Transfer', 'cloud-download', '#/transfer']]],
-  ['VPS', [['VPS Servers', 'boxes', '#/vps']]],
-  ['DNS', [['DNS Zones', 'list', '#/dns']]],
-  ['Security', [['Firewall', 'shield', '#/firewall'], ['API Tokens', 'key', '#/tokens'], ['Administrators', 'user-cog', '#/admins'], ['Activity Log', 'history', '#/audit']]],
-  ['Backup', [['Backups', 'database-backup', '#/backups']]],
-  ['Panel', [['Server Settings', 'settings', '#/settings'], ['Updates', 'refresh-cw', '#/updates'], ['Jobs', 'list-checks', '#/jobs'], ['Password & 2FA', 'lock-keyhole', '#/password']]],
 ];
 
 function applyBrand() {
-  if (state.meta && state.meta.brand) document.documentElement.style.setProperty('--brand', state.meta.brand);
   document.title = state.meta ? state.meta.name : 'MonoPanel';
 }
 const logoHtml = () => (state.meta.logo ? `<img src="${esc(state.meta.logo)}" alt="">` : `<div class="logo">${esc((state.meta.name || 'M')[0])}</div><span>${esc(state.meta.name)}</span>`);
@@ -94,7 +66,7 @@ function renderShell() {
   const NAV = me.role === 'reseller' ? RESELLER_NAV : ADMIN_NAV;
   const navHtml = isAdmin
     ? `<div class="side-search"><input type="search" placeholder="Search functions…" data-navsearch></div>` + NAV.map(([sec, items]) => `<div class="sec">${sec}</div>` + items.map(([l, ic, h]) => `<a href="${h}" data-nav="${h}">${icon(ic)}<span>${l}</span></a>`).join('')).join('')
-    : USER_NAV.map(([l, ic, h]) => `<a href="${h}" data-nav="${h}">${icon(ic)}<span>${l}</span></a>`).join('');
+    : USER_NAV.filter(([, , h]) => canUse(h)).map(([l, ic, h]) => `<a href="${h}" data-nav="${h}">${icon(ic)}<span>${l}</span></a>`).join('');
   document.body.innerHTML = `<div id="app">
     <aside class="sidebar"><a class="brand" href="#/">${logoHtml()}</a><nav>${navHtml}</nav><div class="foot">${esc(state.meta.name)} v${esc(state.meta.version)}${me.role === 'admin' ? ' · Admin' : me.role === 'reseller' ? ' · Reseller' : ''}</div></aside>
     <div class="main">
@@ -102,6 +74,7 @@ function renderShell() {
       <header class="topbar">
         <button class="burger" data-burger>${icon('menu')}</button>
         <div class="search">${icon('search')}<input type="search" placeholder="${isAdmin ? 'Search admin functions' : 'Search Tools'} (/)" data-search><div class="search-results hidden"></div></div>
+        ${(state.me.ui || {}).allowSwitch !== false || isAdmin ? `<button class="logout" data-newui title="Switch to the new Meridian interface">${icon('sparkles', 'sm')} Try the new look</button>` : ''}
         <div class="usermenu"><button data-um><div class="avatar">${esc(me.username[0].toUpperCase())}</div><span>${esc(me.username)}</span>${icon('chevron-down', 'sm')}</button>
           <div class="dropdown hidden">
             <a href="#/password">${icon('lock-keyhole', 'sm')} Password &amp; Security</a>
@@ -121,6 +94,7 @@ function renderShell() {
   document.addEventListener('click', () => um.classList.add('hidden'));
   const logout = async () => { await POST('/api/logout'); state.me = null; location.hash = '#/login'; boot(); };
   $('[data-logout]').onclick = logout; $('[data-logout2]').onclick = logout;
+  const nu = $('[data-newui]'); if (nu) nu.onclick = () => switchTheme('meridian');
   const ret = $('[data-return]'); if (ret) ret.onclick = async () => { await POST('/api/me/return'); location.hash = '#/accounts'; boot(); };
   setupSearch(isAdmin ? NAV : null);
   const ns = $('[data-navsearch]');
@@ -153,9 +127,6 @@ function setupSearch(nav) {
   input.onblur = () => setTimeout(() => box.classList.add('hidden'), 150);
   document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.closest('.xterm, .CodeMirror')) { e.preventDefault(); input.focus(); } });
 }
-export const RESELLER_NAV = [
-  ['Reseller', [['Dashboard', 'gauge', '#/'], ['List Accounts', 'users', '#/accounts'], ['Create Account', 'user-plus', '#/accounts/new'], ['Jobs', 'list-checks', '#/jobs'], ['Password & 2FA', 'lock-keyhole', '#/password']]],
-];
 export async function openPma() {
   const w = window.open('about:blank', '_blank');
   try { const r = await POST('/api/u/phpmyadmin'); if (w) w.location = r.url; else location.href = r.url; }
@@ -169,14 +140,36 @@ export function openTool(href) {
 }
 
 // ---------- Routes ----------
-function registerUserRoutes() {
-  route('/', home.render);
-  route('/files', (el, p) => filesV.render(el, { ...p, base: '/api/u/files', label: 'Home' }));
+function registerUserRoutes(mer) {
+  if (mer) {
+    route('/', merDash.dashboard);
+    route('/websites', merWeb.hub);
+    route('/websites/:id', merWeb.manage);
+    route('/email', merHubs.emailHub);
+    route('/email/:id', merHubs.emailAccount);
+    route('/files', merHubs.filesHub);
+    route('/databases', merHubs.databasesHub);
+    route('/databases/:name', merHubs.databaseDetail);
+    route('/security', merHubs.securityHub);
+    route('/performance', merHubs.performanceHub);
+    route('/tools', merHubs.allTools);
+  } else {
+    route('/', home.render);
+    route('/email', emailV.accounts);
+    route('/files', (el, p) => filesV.render(el, { ...p, base: '/api/u/files', label: 'Home' }));
+    route('/databases', dbV.databases);
+    route('/websites', merWeb.hub);
+    route('/websites/:id', merWeb.manage);
+    route('/security', merHubs.securityHub);
+    route('/performance', merHubs.performanceHub);
+    route('/tools', home.render);
+  }
+  route('/preferences', merHubs.preferences);
+  route('/file-manager', (el, p) => filesV.render(el, { ...p, base: '/api/u/files', label: 'Home' }));
   route('/disk', advV.diskUsage);
   route('/ftp', advV.ftp);
   route('/backups', advV.backups);
   route('/git', softV.git);
-  route('/databases', dbV.databases);
   route('/db-wizard', dbV.wizard);
   route('/remote-mysql', dbV.remote);
   route('/domains', domainsV.list);
@@ -184,10 +177,14 @@ function registerUserRoutes() {
   route('/redirects', domainsV.redirects);
   route('/zone-editor', (el, p) => domainsV.zones(el, { ...p, base: '/api/u/dns' }));
   route('/zone-editor/:id', (el, p) => domainsV.zone(el, { ...p, base: '/api/u/dns' }));
-  route('/email', emailV.accounts);
+  route('/track-dns', newV.trackDns);
+  route('/email-accounts', emailV.accounts);
   route('/forwarders', emailV.forwarders);
+  route('/lists', newV.mailingLists);
   route('/email-routing', emailV.routing);
   route('/deliverability', emailV.deliverability);
+  route('/address-importer', newV.addressImporter);
+  route('/email-disk', newV.emailDisk);
   route('/visitors', advV.visitors);
   route('/errors', advV.errors);
   route('/bandwidth', advV.bandwidth);
@@ -200,6 +197,7 @@ function registerUserRoutes() {
   route('/2fa', secV.twofa);
   route('/password', secV.password);
   route('/contact', secV.contact);
+  route('/tokens', newV.apiTokens);
   route('/spam', mailV.spam);
   route('/autoresponders', mailV.autoresponders);
   route('/email-filters', mailV.filters);
@@ -235,6 +233,13 @@ function registerAdminRoutes() {
   route('/dns', (el, p) => domainsV.zones(el, { ...p, base: '/api/admin/dns', admin: true }));
   route('/dns/:id', (el, p) => domainsV.zone(el, { ...p, base: '/api/admin/dns', admin: true }));
   route('/firewall', adminV.firewall);
+  route('/processes', newV.processes);
+  route('/diskusage', newV.diskUsage);
+  route('/power', newV.power);
+  route('/features', newV.features);
+  route('/mailqueue', newV.mailQueue);
+  route('/mysql', newV.mysqlProcesses);
+  route('/bruteforce', newV.bruteForce);
   route('/tokens', adminV.tokens);
   route('/admins', adminV.admins);
   route('/audit', adminV.audit);
@@ -266,9 +271,14 @@ async function navigate() {
   if (typeof currentCleanup === 'function') { try { currentCleanup(); } catch (_) {} }
   currentCleanup = null;
   document.body.classList.remove('mobile-open');
-  $$('.sidebar nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === '#' + (r ? r.path : '')));
+  document.documentElement.classList.remove('mobile-open');
+  $$('.m-drawer').forEach((d) => d.remove());
+  if (document.documentElement.classList.contains('mer')) setActive(r ? r.path : '');
+  else $$('.sidebar nav a').forEach((a) => a.classList.toggle('active', a.dataset.nav === '#' + (r ? r.path : '')));
   view.scrollTop = 0;
+  const mm = $('.m-main'); if (mm) mm.scrollTop = 0;
   if (!r) { view.innerHTML = `<div class="card"><div class="body">Page not found. <a href="#/">Go home</a></div></div>`; return; }
+  if (state.me.user.role === 'user' && !canUse('#' + r.path, document.documentElement.classList.contains('mer'))) { view.innerHTML = `<div class="notice warn">${icon('lock')} <div>This tool is not included in your hosting package.</div></div>`; return; }
   view.innerHTML = '<div class="loading"><span class="spin"></span></div>';
   try {
     const cleanup = await r.handler(view, { ...r.params, ...r.query, query: r.query });
@@ -280,15 +290,22 @@ async function navigate() {
 
 export async function refreshMe() { state.me = await GET('/api/me'); return state.me; }
 
+async function logoutNow() { await POST('/api/logout'); state.me = null; location.hash = '#/login'; boot(); }
+
 async function boot() {
   try { state.meta = await GET('/api/meta'); } catch (e) { document.body.innerHTML = `<div class="loading">Cannot reach the panel: ${esc(e.message)}</div>`; return; }
   applyBrand();
   try { await refreshMe(); } catch (_) { state.me = null; }
+  applyDisplay();
   if (!state.me) { if (state.meta.setup) { document.body.innerHTML = `<div class="login-page"><div class="login-box"><div class="lb-brand">${esc(state.meta.name)}</div><p>No administrator exists yet. On the server run:</p><pre class="log">cd /opt/monopanel && npm run admin -- create-admin admin 'YourStrongPassword'</pre></div></div>`; return; } return renderLogin(); }
   if (location.hash === '#/login') location.hash = '#/';
-  renderShell();
+  applyDisplay();
+  const mer = uiTheme() === 'meridian';
+  if (mer) renderMeridianShell({ onLogout: logoutNow, onReturn: async () => { await POST('/api/me/return'); location.hash = '#/accounts'; boot(); } });
+  else { renderShell(); applyBrand(); }
+  bindPaletteKeys();
   clearRoutes();
-  if (state.me.user.role === 'admin') registerAdminRoutes(); else if (state.me.user.role === 'reseller') registerResellerRoutes(); else registerUserRoutes();
+  if (state.me.user.role === 'admin') registerAdminRoutes(); else if (state.me.user.role === 'reseller') registerResellerRoutes(); else registerUserRoutes(mer);
   navigate();
 }
 

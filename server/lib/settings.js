@@ -42,6 +42,14 @@ const DEFAULTS = {
   port_webmail: '2096',
   remote_mysql: '0',
   upload_limit_mb: '256',
+  default_ui: 'meridian',
+  ui_allow_switch: '1',
+  accent_color: '#f26b1d',
+  ai_enabled: '0',
+  ai_provider: 'anthropic',
+  ai_model: '',
+  ai_base_url: '',
+  ai_api_key: '',
 };
 
 const getStmt = db.prepare('SELECT value FROM settings WHERE key = ?');

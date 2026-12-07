@@ -4,3 +4,5 @@
 set -e
 cd "$(dirname "$0")/.."
 node server/cli.js rebuild >/dev/null 2>&1 || true
+# v1.2+: brute force protection (installs fail2ban on servers set up with an older version)
+[ -f /etc/fail2ban/jail.d/monopanel.conf ] || bash scripts/setup-fail2ban.sh >/dev/null 2>&1 || true

@@ -18,11 +18,12 @@ function resolveTarget(user, url) {
   if (target === 'vps') {
     const s = db.prepare('SELECT * FROM vps WHERE id = ?').get(url.searchParams.get('id'));
     if (!s || (user.role !== 'admin' && s.user_id !== user.id)) throw new Error('VPS not found');
+    if (user.role !== 'admin' && !accounts.featureOn(user, 'vps')) throw new Error('VPS servers are not included in your hosting package');
     return { file: config.incus, args: ['exec', s.name, '--env', 'TERM=xterm-256color', '--', 'su', '-l'], label: `vps:${s.name}`, cwd: '/' };
   }
   if (user.role === 'admin') return { file: '/bin/bash', args: ['-l'], label: 'root', cwd: '/root', env: { HOME: '/root', USER: 'root' } };
   const mode = accounts.getPackage(user).shell;
-  if (!mode) throw new Error('Terminal access is not included in your hosting package');
+  if (!mode || !accounts.featureOn(user, 'terminal')) throw new Error('Terminal access is not included in your hosting package');
   if (user.status !== 'active') throw new Error('Account suspended');
   const home = accounts.home(user.linux_user);
   if (+mode === 1 && jail.available()) {

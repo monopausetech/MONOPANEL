@@ -11,6 +11,8 @@
 #    MP_ADMIN_PASS=...               first administrator password (random if empty)
 #    MP_PHP_VERSIONS="7.4 8.1 8.2 8.3 8.4"   PHP versions to install
 #    MP_UPDATE_REPO=https://github.com/monopausetech/monopanel.git   self-update source
+#                                    (auto-detected when you run the installer from a git clone)
+#    MP_AUTO_UPDATE=0                don't auto-install new commits (default: on when a repo is set)
 #    MP_UPDATE_TOKEN=github_pat_...  token if the repo is private
 #    MP_NO_VPS=1                     skip Incus (VPS) setup
 #    MP_VPS_POOL_GB=100              size of the VPS storage pool (default: 40% of free disk)
@@ -38,6 +40,10 @@ esac
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MP_DIR=/opt/monopanel
+# Self-update source: default to the repository this installer was cloned from.
+if [ -z "${MP_UPDATE_REPO:-}" ] && [ -d "$SRC_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+  MP_UPDATE_REPO="$(git -C "$SRC_DIR" remote get-url origin 2>/dev/null | sed -E 's#^git@github.com:#https://github.com/#' || true)"
+fi
 ETC=/etc/monopanel
 DATA=/var/lib/monopanel
 ACME=/var/www/monopanel-acme
@@ -68,7 +74,7 @@ ok "Hostname $HOST, public IP $SERVER_IP"
 step "Installing base packages"
 apt-get update -qq
 apt-get install -y -qq curl wget git unzip zip tar gzip bzip2 xz-utils rsync acl cron ca-certificates gnupg lsb-release \
-  software-properties-common build-essential python3 python3-venv python3-pip openssl openssh-client openssh-server ufw logrotate dnsutils sqlite3 jq rsyslog bubblewrap >/dev/null
+  software-properties-common build-essential python3 python3-venv python3-pip openssl openssh-client openssh-server ufw logrotate dnsutils sqlite3 jq rsyslog bubblewrap fail2ban >/dev/null
 ok "Base packages"
 
 step "Installing Node.js"
@@ -207,7 +213,7 @@ step "Configuring Nginx and Apache"
 rm -f /etc/nginx/sites-enabled/default
 cat > /etc/nginx/conf.d/monopanel.conf <<'EOF'
 # Managed by MonoPanel
-log_format mp_bw '$host $bytes_sent';
+log_format mp_bw '$host $bytes_sent $remote_addr';
 map $http_upgrade $mp_connection_upgrade { default upgrade; '' close; }
 server_names_hash_bucket_size 128;
 client_max_body_size 256m;
@@ -556,6 +562,14 @@ WantedBy=multi-user.target
 EOF
 
 cat > /etc/logrotate.d/monopanel <<'EOF'
+/var/log/monopanel-auth.log {
+    weekly
+    rotate 8
+    missingok
+    notifempty
+    compress
+    copytruncate
+}
 /var/log/nginx/mp/*.log {
     daily
     rotate 14
@@ -591,7 +605,12 @@ node server/cli.js set server_ip "$SERVER_IP" >/dev/null
 node server/cli.js set default_php "$DEFAULT_PHP" >/dev/null
 [ -n "$(node server/cli.js get ns1 2>/dev/null | grep -v "^ns1.$NS_BASE$" || true)" ] || { node server/cli.js set ns1 "ns1.$NS_BASE" >/dev/null; node server/cli.js set ns2 "ns2.$NS_BASE" >/dev/null; }
 [ -n "$EMAIL" ] && node server/cli.js set acme_email "$EMAIL" >/dev/null
-[ -n "${MP_UPDATE_REPO:-}" ] && node server/cli.js set update_repo "$MP_UPDATE_REPO" >/dev/null
+if [ -n "${MP_UPDATE_REPO:-}" ]; then
+  node server/cli.js set update_repo "$MP_UPDATE_REPO" >/dev/null
+  [ "${MP_AUTO_UPDATE:-1}" = 1 ] && node server/cli.js set auto_update 1 >/dev/null
+fi
+[ -n "$(node server/cli.js get update_secret 2>/dev/null)" ] || node server/cli.js set update_secret "$(openssl rand -hex 20)" >/dev/null
+UPDATE_SECRET="$(node server/cli.js get update_secret 2>/dev/null)"
 [ -n "${MP_UPDATE_TOKEN:-}" ] && node server/cli.js set update_token "$MP_UPDATE_TOKEN" >/dev/null
 [ "$NESTED" = 1 ] && node server/cli.js set vps_images '[]' >/dev/null
 ADMIN_USER="${MP_ADMIN_USER:-admin}"
@@ -602,7 +621,14 @@ if [ -d /run/systemd/system ]; then systemctl daemon-reload; systemctl enable --
 ok "MonoPanel service running"
 
 # -----------------------------------------------------------------------------
+step "Configuring brute force protection (fail2ban)"
+bash $MP_DIR/scripts/setup-fail2ban.sh
+ok "fail2ban protecting SSH, email, FTP and the panel"
+
+# -----------------------------------------------------------------------------
 step "Configuring firewall"
+# Never lock out the SSH session we're running in (custom SSH ports included).
+for sp in $(sshd -T 2>/dev/null | awk '/^port /{print $2}') ${SSH_CONNECTION:+$(echo "$SSH_CONNECTION" | awk '{print $4}')}; do ufw allow "$sp/tcp" >/dev/null 2>&1 || true; done
 for p in 22/tcp 80/tcp 443/tcp 2083/tcp 2087/tcp 2096/tcp 21/tcp 30000:30100/tcp 25/tcp 465/tcp 587/tcp 110/tcp 995/tcp 143/tcp 993/tcp 53/tcp 53/udp; do ufw allow $p >/dev/null 2>&1 || true; done
 [ "$NESTED" = 1 ] || ufw --force enable >/dev/null 2>&1 || warn "Could not enable UFW"
 ok "Firewall"
@@ -624,6 +650,11 @@ if [ "$CREATED_ADMIN" = 1 ]; then
 echo -e "  Admin login:         ${C_B}$ADMIN_USER${C_0} / ${C_B}$ADMIN_PASS${C_0}   ← save this now"
 fi
 echo -e "  Nameservers:         ns1.$NS_BASE / ns2.$NS_BASE  → glue records to $SERVER_IP"
+if [ -n "${MP_UPDATE_REPO:-}" ]; then
+echo -e "  Self-update from:    $MP_UPDATE_REPO (auto-update: $( [ "${MP_AUTO_UPDATE:-1}" = 1 ] && echo on || echo off ))"
+echo -e "  Instant updates:     add a GitHub webhook (Settings → Webhooks, JSON) pointing to"
+echo -e "                       ${C_B}https://$HOST:2087/hooks/update/$UPDATE_SECRET${C_0}"
+fi
 echo -e "${C_DIM}  A self-signed certificate is used until $HOST resolves here; then use"
 echo -e "  Admin → Server Settings → Issue SSL for hostname.${C_0}"
 echo

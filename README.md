@@ -10,7 +10,23 @@ A self-hosted hosting control panel with a cPanel-style account panel and a WHM-
 
 ---
 
-## Install
+## One-click deploy from your computer
+
+You need a **fresh Ubuntu 22.04 or 24.04** VPS (2 GB RAM minimum, 4 GB+ recommended) and its root (or sudo) SSH login.
+
+**Windows:** double-click **`deploy.bat`**. **macOS / Linux:** run `./deploy.sh`.
+
+The first run asks for the VPS IP, SSH port/user, panel hostname and your email, and saves them in `deploy.cfg` (no passwords are stored). Then it connects over SSH (you type the SSH password; option 9 installs an SSH key so you never have to again) and:
+
+- **New server:** downloads MonoPanel from GitHub and runs the full installer. The installer runs in the background on the server, so a dropped connection doesn't stop it (option 4 re-attaches). At the end it prints the admin login.
+- **Already installed:** pulls the latest commit from GitHub, installs dependencies, applies config changes and restarts the panel. If `npm` fails it rolls back automatically.
+- If you have local commits that aren't on GitHub yet, it offers to push them first.
+
+The menu also has server status, panel logs, “show admin login”, “reset admin password” and “open the panel”. Every option works without the menu too, e.g. `deploy.bat deploy`, `deploy.bat status`, `./deploy.sh update`.
+
+> Self-updates after that are automatic: the server checks GitHub every 6 hours, and the installer prints a webhook URL. Add it to GitHub (*Settings → Webhooks*) and every push updates the server within seconds.
+
+## Install by hand
 
 On a **fresh Ubuntu 22.04 or 24.04** VPS (2 GB RAM minimum, 4 GB+ recommended), as root:
 
@@ -19,10 +35,9 @@ On a **fresh Ubuntu 22.04 or 24.04** VPS (2 GB RAM minimum, 4 GB+ recommended), 
 unzip monopanel.zip && cd monopanel
 MP_HOSTNAME=panel.yourdomain.com MP_EMAIL=you@yourdomain.com bash install.sh
 
-# or straight from GitHub (private repo: add MP_UPDATE_TOKEN=github_pat_...)
-git clone https://github.com/monopausetech/monopanel.git && cd monopanel
-MP_HOSTNAME=panel.yourdomain.com MP_EMAIL=you@yourdomain.com \
-MP_UPDATE_REPO=https://github.com/monopausetech/monopanel.git bash install.sh
+# or straight from GitHub (self-updates come from the repo you cloned)
+git clone https://github.com/monopausetech/MONOPANEL.git && cd MONOPANEL
+MP_HOSTNAME=panel.yourdomain.com MP_EMAIL=you@yourdomain.com bash install.sh
 ```
 
 The installer sets up Nginx, Apache (for `.htaccess` sites), PHP-FPM (8.1–8.3 by default, any of 7.4–8.4 with `MP_PHP_VERSIONS`), MariaDB, phpMyAdmin, Postfix + Dovecot + OpenDKIM + Roundcube, BIND, Pure-FTPd, Certbot, Incus (VPS), UFW and MonoPanel itself (systemd service `monopanel`). At the end it prints the admin login.
@@ -33,7 +48,8 @@ The installer sets up Nginx, Apache (for `.htaccess` sites), PHP-FPM (8.1–8.3 
 | `MP_EMAIL` | Let's Encrypt account email. |
 | `MP_ADMIN_USER` / `MP_ADMIN_PASS` | First administrator (password is random if empty). |
 | `MP_PHP_VERSIONS` | e.g. `"7.4 8.1 8.2 8.3 8.4"` |
-| `MP_UPDATE_REPO` / `MP_UPDATE_TOKEN` | GitHub repo for self-updates (+ token if private). |
+| `MP_UPDATE_REPO` / `MP_UPDATE_TOKEN` | GitHub repo for self-updates (+ token if private). Defaults to the repo you cloned. |
+| `MP_AUTO_UPDATE=0` | Don't install new commits automatically (on by default when a repo is set). |
 | `MP_NO_VPS=1` | Skip Incus. |
 | `MP_VPS_POOL_GB` | Size of the VPS storage pool (default 40% of free disk). |
 
@@ -49,13 +65,18 @@ The installer sets up Nginx, Apache (for `.htaccess` sites), PHP-FPM (8.1–8.3 
 
 ## What's inside
 
+**Two interfaces (each account can switch in Account Preferences; the admin picks the default):**
+- **Meridian** (default) — the new goal-based cPanel layout: a dashboard with *Action Required*, *Suggested Next Actions*, resource usage and account overview; six hubs (**Websites & Apps, Email, Files, Databases, Security, Performance**) plus Develop (Terminal, VPS, Cron, All Tools); an **Add Website** wizard (WordPress, Laravel, Node.js, Python, Git, custom code, static, proxy, VPS, redirect); a per-site *Manage* page; a security score; a command palette (**Ctrl/⌘ K**); light, dark and system modes; a collapsible sidebar; and an optional **Ask AI** assistant.
+- **Classic** — the familiar tools grid with every tool on one page.
+
 **MonoPanel: the account panel (cPanel-style)**
 - **Files:** File Manager in the cPanel layout (tree, full toolbar, drag-and-drop/folder upload, code editor, visual HTML Editor, permissions, zip/tar, trash and restore, search), Disk Usage, FTP Accounts, Backups (full: files, DBs, mail, DNS, settings; restore whole or in parts), Git deploy with webhooks and deploy keys.
 - **Databases:** MySQL databases, users, privileges, Database Wizard, phpMyAdmin with one-click sign-in (temporary MySQL user scoped to the account's databases), Remote MySQL.
 - **Domains:** addon domains, subdomains, aliases (parked) and path redirects. A site can be PHP, Laravel, static, Node.js, Python, a reverse proxy, a redirect, or **point to a VPS**.
-- **Email:** accounts with quotas, forwarders, catch-all, email routing (local/remote), autoresponders, email filters (Sieve), **Spam Filters** (Rspamd: threshold, Junk folder or subject tag, auto-delete, whitelist/blacklist), Track Delivery, deliverability checks (SPF/DKIM/DMARC/PTR with one-click repair), Webmail.
-- **Metrics:** visitors, errors (Nginx + PHP), bandwidth per domain, raw access log downloads, resource usage and processes.
-- **Security:** AutoSSL (Let's Encrypt) and custom certificates, SSH keys, IP Blocker, Directory Privacy, Hotlink Protection, 2FA (TOTP).
+- **Email:** accounts with quotas (suspend, clean up old mail, connect-devices settings), forwarders, **mailing lists**, catch-all, address importer (CSV), email disk usage, email routing (local/remote), autoresponders, email filters (Sieve), **Spam Filters** (Rspamd: threshold, Junk folder or subject tag, auto-delete, whitelist/blacklist), Track Delivery, deliverability checks (SPF/DKIM/DMARC/PTR with one-click repair), Webmail.
+- **Metrics:** bandwidth, unique visitors and page hits per site (30-day chart), a merged recent-errors feed (Nginx + PHP), visitor log, raw access log downloads, resource usage and processes.
+- **Security:** AutoSSL (Let's Encrypt) with one-click “renew all”, per-site HTTPS redirect, custom certificates, SSH keys, **API tokens** (`Authorization: Bearer …` on `/api/u/*`), IP Blocker, Directory Privacy, Hotlink Protection, 2FA (TOTP), security score.
+- **Domains:** Track DNS (live lookups of A/AAAA/MX/TXT/NS/CAA, “does it point here?”).
 - **Software:** MultiPHP Manager, MultiPHP INI Editor (`.user.ini`), Node.js and Python apps (systemd-managed, auto-restart), Laravel Manager (artisan, queue worker, scheduler, `.env`), WordPress installer.
 - **Advanced:** web Terminal, Cron Jobs, Indexes (directory listing), custom Error Pages, Process Manager, Jobs & Logs.
 - **VPS Manager:**
@@ -67,7 +88,11 @@ The installer sets up Nginx, Apache (for `.htaccess` sites), PHP-FPM (8.1–8.3 
 - Live server dashboard; accounts (create, modify, suspend, unsuspend, terminate, log in as); packages (limits + shell mode: none / jailed / full).
 - **Resellers:** reseller logins with their own WHM-style portal. They create and manage only their own accounts, up to a set number, using the packages you allow.
 - **cPanel Transfer Tool:** connect to WHM/cPanel with an API token, or upload/URL/server-path a backup. It imports domains, files, DBs with their users and passwords, mailboxes with their passwords, forwarders, cron, DNS (old IP swapped for the new one), SSL, DKIM keys and FTP accounts. Imported sites get `.htaccess` support turned on.
-- Service Manager, UFW firewall, root terminal, server file manager, DNS zones, backups and schedule, activity log, administrators, branding (name, logo, colour).
+- Service Manager, **Process Manager**, **Disk Usage**, **Power Options** (reload Nginx, restart panel, reboot), UFW firewall, root terminal, server file manager, DNS zones, backups and schedule, activity log, administrators, branding (name, logo, colour, Meridian accent).
+- **Feature Manager:** switch tools on/off per package (File Manager, FTP, Email, Databases, phpMyAdmin, DNS, SSL, Backups, Git, Node/Python apps, WordPress, Cron, Terminal, SSH, VPS, API tokens, AI, Metrics). Switched-off tools disappear and their API is blocked.
+- **Mail Queue Manager** (view, retry, hold/release, delete, flush), **MySQL Processes** (kill slow queries).
+- **Brute Force Protection** (fail2ban): jails for SSH, Dovecot, Postfix SASL, Pure-FTPd and the panel login itself; see and unblock banned IPs, block manually, trusted-IP list.
+- **AI Assistant** (optional): connect Anthropic or any OpenAI-compatible API in *Server Settings*. Accounts get an *Ask AI* button that answers with their live data (sites, SSL, DNS, usage, recent errors). It gives guidance only and can't change anything.
 - **API tokens + WHM-compatible API** (`/json-api/createacct`, `suspendacct`, `unsuspendacct`, `removeacct`, `changepackage`, `passwd`, `listaccts`, `accountsummary`, `listpkgs`) with `Authorization: whm admin:TOKEN`. Plug in your Paystack billing.
 - **Self-update from GitHub** (see below).
 

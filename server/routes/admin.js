@@ -96,8 +96,20 @@ function pkgInput(b) {
   for (const f of PKG_FIELDS) o[f] = v.int(b[f] ?? 0, 0, 10000000, f);
   o.shell = b.shell === true || b.shell === 'true' ? 1 : v.int(b.shell ?? 0, 0, 2, 'Shell access');
   o.reseller_ok = b.reseller_ok === undefined ? 1 : (bool(b.reseller_ok) ? 1 : 0);
+  if (b.features !== undefined) { // Feature Manager: list of DISABLED features
+    const list = Array.isArray(b.features) ? b.features : String(b.features || '').split(',');
+    o.features = JSON.stringify([...new Set(list.map((x) => String(x).trim()).filter((x) => accounts.FEATURES[x]))]);
+  }
   return o;
 }
+r.get('/features', (req, res) => res.json(accounts.FEATURES));
+r.put('/packages/:id/features', ar(async (req, res) => {
+  const pkg = db.prepare('SELECT * FROM packages WHERE id = ?').get(req.params.id);
+  if (!pkg) bad('Unknown package');
+  const list = (Array.isArray(req.body.disabled) ? req.body.disabled : []).map(String).filter((x) => accounts.FEATURES[x]);
+  db.prepare('UPDATE packages SET features = ? WHERE id = ?').run(JSON.stringify([...new Set(list)]), pkg.id);
+  auth.audit(req, 'package.features', `${pkg.name}: ${list.join(',') || 'all on'}`); ok(res);
+}));
 r.get('/packages', (req, res) => res.json(db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM users u WHERE u.package_id = p.id) AS accounts FROM packages p ORDER BY p.name`).all()));
 r.post('/packages', ar(async (req, res) => {
   const p = pkgInput(req.body);
@@ -133,10 +145,11 @@ r.post('/firewall/enable', ar(async (req, res) => { await firewall.setEnabled(bo
 
 // ---------- Settings ----------
 const SETTING_KEYS = ['panel_name', 'brand_color', 'logo_url', 'hostname', 'server_ip', 'acme_email', 'ns1', 'ns2', 'dns_enabled', 'mail_enabled', 'spam_enabled',
-  'autossl', 'default_php', 'backup_schedule', 'backup_hour', 'backup_retention', 'upload_limit_mb', 'vps_images'];
+  'autossl', 'default_php', 'backup_schedule', 'backup_hour', 'backup_retention', 'upload_limit_mb', 'vps_images',
+  'default_ui', 'ui_allow_switch', 'accent_color', 'ai_enabled', 'ai_provider', 'ai_model', 'ai_base_url'];
 r.get('/settings', (req, res) => {
   const all = settings.all();
-  res.json({ ...Object.fromEntries(SETTING_KEYS.map((k) => [k, all[k]])), mail_relay_host: all.mail_relay_host, mail_relay_port: all.mail_relay_port, mail_relay_user: all.mail_relay_user, mail_relay_pass: all.mail_relay_pass ? '••••' : '', remote_mysql: all.remote_mysql, php_versions: system.phpVersions() });
+  res.json({ ...Object.fromEntries(SETTING_KEYS.map((k) => [k, all[k]])), mail_relay_host: all.mail_relay_host, mail_relay_port: all.mail_relay_port, mail_relay_user: all.mail_relay_user, mail_relay_pass: all.mail_relay_pass ? '••••' : '', remote_mysql: all.remote_mysql, ai_api_key: all.ai_api_key ? '••••' + all.ai_api_key.slice(-4) : '', php_versions: system.phpVersions() });
 });
 r.put('/settings', ar(async (req, res) => {
   const b = req.body;
@@ -147,14 +160,19 @@ r.put('/settings', ar(async (req, res) => {
     if (k === 'hostname' || k === 'ns1' || k === 'ns2') val = v.hostname(val);
     if (k === 'server_ip') val = v.ip(val);
     if (k === 'acme_email' && val) val = v.email(val);
-    if (k === 'brand_color' && !/^#[0-9a-f]{6}$/i.test(val)) bad('Brand colour must be a hex value like #1463d6');
+    if ((k === 'brand_color' || k === 'accent_color') && !/^#[0-9a-f]{6}$/i.test(val)) bad('Colours must be hex values like #1463d6');
+    if (k === 'default_ui' && !['meridian', 'classic'].includes(val)) bad('Unknown theme');
+    if (k === 'ai_provider' && !['anthropic', 'openai'].includes(val)) bad('Unknown AI provider');
+    if (k === 'ai_base_url' && val) val = v.url(val);
+    if (k === 'ai_model' && val && !/^[A-Za-z0-9._:\/-]{1,80}$/.test(val)) bad('Invalid model name');
     if (k === 'logo_url' && val) val = v.url(val);
-    if (['dns_enabled', 'mail_enabled', 'autossl', 'spam_enabled'].includes(k)) val = bool(b[k]) ? '1' : '0';
+    if (['dns_enabled', 'mail_enabled', 'autossl', 'spam_enabled', 'ui_allow_switch', 'ai_enabled'].includes(k)) val = bool(b[k]) ? '1' : '0';
     if (k === 'backup_schedule' && !['off', 'daily', 'weekly'].includes(val)) bad('Invalid backup schedule');
     if (k === 'vps_images') { const arr = JSON.parse(val); if (!Array.isArray(arr) || !arr.every((x) => /^[a-z0-9:\/._-]+$/i.test(x))) bad('Invalid image list'); }
     if (k === 'panel_name') val = v.noNewline(val, 'Panel name', 40);
     settings.set(k, val);
   }
+  if (b.ai_api_key !== undefined && !String(b.ai_api_key).startsWith('••••')) settings.set('ai_api_key', String(b.ai_api_key).trim().slice(0, 300));
   if (b.upload_limit_mb !== undefined) await web.ensureGlobal();
   if (['ns1', 'ns2', 'server_ip'].some((k) => b[k] !== undefined && b[k] !== before[k])) await dns.rewriteAll().catch(() => {});
   auth.audit(req, 'settings.update'); ok(res);
@@ -283,5 +301,23 @@ r.post('/updates/rollback', ar(async (req, res) => { auth.audit(req, 'panel.roll
 
 // ---------- Server file manager ----------
 r.use('/files', filesRouter(() => files.scopeRoot()));
+
+
+// ---------- Server tools (WHM) ----------
+const sa = require('../services/serveradmin');
+r.get('/processes', ar(async (req, res) => res.json(await sa.processes())));
+r.post('/processes/:pid/kill', ar(async (req, res) => { await sa.killProcess(req.params.pid, req.body.signal || 'TERM'); auth.audit(req, 'process.kill', req.params.pid); ok(res); }));
+r.get('/mailqueue', ar(async (req, res) => res.json(await sa.mailQueue())));
+r.get('/mailqueue/:id', ar(async (req, res) => res.json({ message: await sa.queueMessage(req.params.id) })));
+r.post('/mailqueue/:action', ar(async (req, res) => { await sa.queueAction(req.params.action, req.body.id); auth.audit(req, `mailqueue.${req.params.action}`, req.body.id || ''); ok(res); }));
+r.get('/bruteforce', ar(async (req, res) => res.json(await sa.bruteForce())));
+r.post('/bruteforce/unban', ar(async (req, res) => { await sa.unban(req.body.jail, req.body.ip); auth.audit(req, 'bruteforce.unban', `${req.body.jail} ${req.body.ip}`); ok(res); }));
+r.post('/bruteforce/ban', ar(async (req, res) => { await sa.ban(req.body.jail || 'monopanel', req.body.ip); auth.audit(req, 'bruteforce.ban', req.body.ip); ok(res); }));
+r.put('/bruteforce/whitelist', ar(async (req, res) => { const ips = await sa.setWhitelist(req.body.ips); auth.audit(req, 'bruteforce.whitelist'); ok(res, { ips }); }));
+r.get('/mysql/processes', ar(async (req, res) => res.json(await sa.mysqlProcesses())));
+r.post('/mysql/processes/:id/kill', ar(async (req, res) => { await sa.mysqlKill(req.params.id); ok(res); }));
+r.get('/diskusage', ar(async (req, res) => res.json(await sa.diskUsage())));
+r.post('/power/:action', ar(async (req, res) => { auth.audit(req, `power.${req.params.action}`); await sa.power(req.params.action); ok(res); }));
+r.post('/ai', ar(async (req, res) => res.json(await require('../services/assistant').ask(req.user, req.body || {}))));
 
 module.exports = r;

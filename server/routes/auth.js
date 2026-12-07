@@ -13,7 +13,7 @@ r.get('/meta', (req, res) => {
   res.json({
     name: settings.get('panel_name'), brand: settings.get('brand_color'), logo: settings.get('logo_url'),
     hostname: settings.get('hostname'), version: require('../config').version,
-    portal: req.headers['x-mp-portal'] || null, uploadLimitMb: parseInt(settings.get('upload_limit_mb'), 10) || 256, setup: !db.prepare(`SELECT 1 FROM users WHERE role = 'admin'`).get(),
+    portal: req.headers['x-mp-portal'] || null, defaultUi: settings.get('default_ui') || 'meridian', accent: settings.get('accent_color') || '#f26b1d', ai: settings.get('ai_enabled') === '1' && !!settings.get('ai_api_key'), uploadLimitMb: parseInt(settings.get('upload_limit_mb'), 10) || 256, setup: !db.prepare(`SELECT 1 FROM users WHERE role = 'admin'`).get(),
   });
 });
 
@@ -43,7 +43,8 @@ r.post('/logout', (req, res) => { auth.destroySession(req, res); res.json({ ok: 
 r.get('/me', auth.requireAuth, (req, res) => {
   const u = req.user;
   const imp = req.session.impersonator_id ? db.prepare('SELECT id, username FROM users WHERE id = ?').get(req.session.impersonator_id) : null;
-  const out = { user: accounts.publicUser(u), impersonator: imp };
+  const out = { user: accounts.publicUser(u), impersonator: imp, prefs: uiPrefs(u), ui: { default: settings.get('default_ui') || 'meridian', allowSwitch: settings.get('ui_allow_switch') !== '0', accent: settings.get('accent_color') || '#f26b1d' } };
+  if (u.role === 'user') out.features = accounts.disabledFeatures(u);
   if (u.role === 'reseller') out.reseller = { maxAccounts: u.max_accounts || 0 };
   if (u.role === 'user') {
     out.summary = accounts.summary(u);
@@ -68,9 +69,26 @@ r.post('/me/password', auth.requireAuth, ar(async (req, res) => {
   const { current, password } = req.body || {};
   if (req.session.impersonator_id == null && !(await auth.verifyPassword(String(current || ''), req.user.password_hash))) bad('Current password is incorrect');
   if (req.user.role === 'user') await accounts.setPassword(req.user, password);
-  else db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await auth.hashPassword(v.password(password, 10)), req.user.id);
+  else db.prepare(`UPDATE users SET password_hash = ?, password_changed_at = datetime('now') WHERE id = ?`).run(await auth.hashPassword(v.password(password, 10)), req.user.id);
   auth.audit(req, 'password.change');
   res.json({ ok: true });
+}));
+
+// UI preferences: theme (meridian|classic), display mode, dismissed suggestions, collapsed sidebar.
+function uiPrefs(u) { try { return JSON.parse(u.ui_prefs || '{}') || {}; } catch (_) { return {}; } }
+r.put('/me/prefs', auth.requireAuth, ar(async (req, res) => {
+  const cur = uiPrefs(req.user);
+  const b = req.body || {};
+  if (b.theme !== undefined) {
+    if (!['meridian', 'classic'].includes(b.theme)) bad('Unknown theme');
+    if (settings.get('ui_allow_switch') === '0' && req.user.role === 'user') bad('Your provider has disabled theme switching');
+    cur.theme = b.theme;
+  }
+  if (b.mode !== undefined) { if (!['light', 'dark', 'system'].includes(b.mode)) bad('Unknown display mode'); cur.mode = b.mode; }
+  if (b.collapsed !== undefined) cur.collapsed = !!b.collapsed;
+  if (Array.isArray(b.dismissed)) cur.dismissed = b.dismissed.filter((x) => /^[a-z0-9-]{1,40}$/.test(x)).slice(0, 50);
+  db.prepare('UPDATE users SET ui_prefs = ? WHERE id = ?').run(JSON.stringify(cur), req.user.id);
+  res.json(cur);
 }));
 
 r.put('/me/contact', auth.requireAuth, ar(async (req, res) => {

@@ -302,11 +302,26 @@ export async function settings(el) {
       ${fieldHtml({ name: 'host', label: 'SMTP host', value: s.mail_relay_host, placeholder: 'smtp-relay.brevo.com' })}${fieldHtml({ name: 'port', label: 'Port', type: 'number', value: s.mail_relay_port })}
       ${fieldHtml({ name: 'user', label: 'Username', value: s.mail_relay_user })}${fieldHtml({ name: 'pass', label: 'Password', type: 'password', value: s.mail_relay_pass, generate: false })}
       <div class="full"><button class="btn">Save Relay</button></div></div></form>
+    <form class="card" data-ui><header><h2>Interface</h2></header><div class="body form cols">
+      ${fieldHtml({ name: 'default_ui', label: 'Default cPanel interface', type: 'select', options: [{ value: 'meridian', label: 'Meridian (new, goal-based)' }, { value: 'classic', label: 'Classic (tools grid)' }], value: s.default_ui, help: 'Used for new logins. Each user can switch in Account Preferences.' })}
+      ${fieldHtml({ name: 'accent_color', label: 'Meridian accent colour', value: s.accent_color, help: 'Hex, e.g. #f26b1d' })}
+      ${fieldHtml({ name: 'ui_allow_switch', label: 'Let accounts switch between Meridian and Classic', type: 'checkbox', value: s.ui_allow_switch !== '0', full: true })}
+      <div class="full"><button class="btn">Save Interface</button></div></div></form>
+    <form class="card" data-ai><header><h2>AI Assistant</h2></header><div class="body form cols">
+      <div class="full notice info">${icon('sparkles')} <div>Adds an <b>Ask AI</b> button to every account. It answers hosting questions using the account’s live data (sites, SSL, DNS, usage, recent errors) and can’t change anything. Calls are made from this server to your AI provider and billed to your API key. Turn it off per package in Feature Manager.</div></div>
+      ${fieldHtml({ name: 'ai_enabled', label: 'Enable the AI Assistant', type: 'checkbox', value: s.ai_enabled === '1', full: true })}
+      ${fieldHtml({ name: 'ai_provider', label: 'Provider', type: 'select', options: [{ value: 'anthropic', label: 'Anthropic (Claude)' }, { value: 'openai', label: 'OpenAI-compatible API' }], value: s.ai_provider })}
+      ${fieldHtml({ name: 'ai_model', label: 'Model', value: s.ai_model, placeholder: 'claude-haiku-5-5 / gpt-4o-mini' })}
+      ${fieldHtml({ name: 'ai_api_key', label: 'API key', type: 'password', value: s.ai_api_key, generate: false })}
+      ${fieldHtml({ name: 'ai_base_url', label: 'Base URL (optional)', value: s.ai_base_url, placeholder: 'https://api.anthropic.com' })}
+      <div class="full"><button class="btn">Save AI Settings</button></div></div></form>
     <div class="card"><header><h2>Remote MySQL</h2></header><div class="body"><label class="check"><span class="switch"><input type="checkbox" data-remote ${s.remote_mysql === '1' ? 'checked' : ''}><i></i></span> Allow MariaDB connections from outside this server (accounts still choose allowed hosts in Remote MySQL)</label></div></div>
     <div class="card"><header><h2>VPS images</h2></header><div class="body"><form class="form" data-images>${fieldHtml({ name: 'vps_images', label: 'Images offered when creating a VPS (JSON list)', type: 'textarea', rows: 3, value: s.vps_images })}<div><button class="btn light">Save</button></div></form></div></div>`;
   $$('form', el).forEach(bindForm);
   $('[data-main]', el).onsubmit = async (e) => { e.preventDefault(); try { await PUT(A('/settings'), formValues(e.target)); toast('Settings saved'); setTimeout(() => location.reload(), 600); } catch (err) { toast(err.message, 'error'); } };
   $('[data-relay]', el).onsubmit = async (e) => { e.preventDefault(); try { await POST(A('/settings/mail-relay'), formValues(e.target)); toast('Mail relay saved'); } catch (err) { toast(err.message, 'error'); } };
+  $('[data-ui]', el).onsubmit = async (e) => { e.preventDefault(); try { await PUT(A('/settings'), formValues(e.target)); toast('Interface saved'); setTimeout(() => location.reload(), 500); } catch (err) { toast(err.message, 'error'); } };
+  $('[data-ai]', el).onsubmit = async (e) => { e.preventDefault(); try { await PUT(A('/settings'), formValues(e.target)); toast('AI settings saved'); setTimeout(() => location.reload(), 500); } catch (err) { toast(err.message, 'error'); } };
   $('[data-images]', el).onsubmit = async (e) => { e.preventDefault(); try { await PUT(A('/settings'), formValues(e.target)); toast('Saved'); } catch (err) { toast(err.message, 'error'); } };
   $('[data-remote]', el).onchange = async (e) => { try { await POST(A('/settings/remote-mysql'), { on: e.target.checked }); toast('Updated'); } catch (err) { toast(err.message, 'error'); e.target.checked = !e.target.checked; } };
   onActions(el, { hostssl: async () => { const r = await POST(A('/settings/hostname-ssl')); watchJob(r.jobId, { title: 'Hostname SSL' }); } });

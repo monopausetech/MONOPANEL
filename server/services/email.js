@@ -39,7 +39,7 @@ async function doSync() {
   }
   const valias = [...aliasMap].map(([src, dests]) => `${src} ${[...dests].join(',')}`).join('\n');
   const senders = boxes.map((b) => `${b.local}@${b.domain} ${b.local}@${b.domain}`).join('\n');
-  const passwd = boxes.filter((b) => b.status === 'active').map((b) => {
+  const passwd = boxes.filter((b) => b.status === 'active' && !b.suspended).map((b) => {
     const scheme = b.password_hash.startsWith('{') ? '' : b.password_hash.startsWith('$1$') ? '{MD5-CRYPT}' : b.password_hash.startsWith('$5$') ? '{SHA256-CRYPT}' : b.password_hash.startsWith('$2') ? '{BLF-CRYPT}' : '{SHA512-CRYPT}';
     const quota = b.quota_mb ? ` userdb_quota_rule=*:storage=${b.quota_mb}M` : '';
     return `${b.local}@${b.domain}:${scheme}${b.password_hash}:${b.uid}:${b.gid}::${mailboxPath(b.linux_user, b.domain, b.local)}::${quota.trim()}`;
@@ -95,7 +95,7 @@ function ownedMailDomain(user, domainId) {
 }
 
 async function list(user) {
-  const boxes = db.prepare(`SELECT e.id, e.local, e.quota_mb, e.created_at, d.domain, e.domain_id FROM email_accounts e JOIN domains d ON d.id = e.domain_id WHERE e.user_id = ? ORDER BY d.domain, e.local`).all(user.id);
+  const boxes = db.prepare(`SELECT e.id, e.local, e.quota_mb, e.created_at, e.suspended, d.domain, e.domain_id FROM email_accounts e JOIN domains d ON d.id = e.domain_id WHERE e.user_id = ? ORDER BY d.domain, e.local`).all(user.id);
   for (const b of boxes) {
     const r = await run('du', ['-sb', mailboxPath(user.linux_user, b.domain, b.local)], { allowFail: true });
     b.used = parseInt(r.stdout, 10) || 0;
@@ -140,7 +140,7 @@ async function remove(user, id, { deleteFiles = true } = {}) {
 }
 
 function listForwarders(user) {
-  return db.prepare(`SELECT f.*, d.domain FROM email_forwarders f JOIN domains d ON d.id = f.domain_id WHERE f.user_id = ? ORDER BY d.domain, f.source`).all(user.id)
+  return db.prepare(`SELECT f.*, d.domain FROM email_forwarders f JOIN domains d ON d.id = f.domain_id WHERE f.user_id = ? AND COALESCE(f.kind,'forward') = 'forward' ORDER BY d.domain, f.source`).all(user.id)
     .map((f) => ({ ...f, address: f.source === '*' ? `*@${f.domain} (catch-all)` : `${f.source}@${f.domain}` }));
 }
 async function addForwarder(user, { domainId, source, destination }) {
@@ -154,9 +154,56 @@ async function addForwarder(user, { domainId, source, destination }) {
 }
 async function removeForwarder(user, id) {
   const f = db.prepare('SELECT * FROM email_forwarders WHERE id = ?').get(id);
-  if (!f || f.user_id !== user.id) fail(404, 'Forwarder not found');
+  if (!f || f.user_id !== user.id || f.kind === 'list') fail(404, 'Forwarder not found');
   db.prepare('DELETE FROM email_forwarders WHERE id = ?').run(id);
   await sync();
+}
+
+// ---------- Mailing lists (distribution lists: one address delivers to every member) ----------
+function listLists(user) {
+  return db.prepare(`SELECT f.id, f.source, f.destination, f.label, f.domain_id, d.domain FROM email_forwarders f JOIN domains d ON d.id = f.domain_id WHERE f.user_id = ? AND f.kind = 'list' ORDER BY d.domain, f.source`).all(user.id)
+    .map((l) => ({ ...l, address: `${l.source}@${l.domain}`, members: l.destination.split(',').filter(Boolean) }));
+}
+const memberList = (members) => [...new Set((Array.isArray(members) ? members : String(members || '').split(/[,\s]+/)).map((m) => String(m).trim().toLowerCase()).filter(Boolean).map(v.email))];
+async function createList(user, { domainId, name, label, members }) {
+  const d = ownedMailDomain(user, domainId);
+  const local = v.localPart(name);
+  if (db.prepare('SELECT 1 FROM email_accounts WHERE domain_id = ? AND local = ?').get(d.id, local)) bad('An email account with that address already exists');
+  if (db.prepare('SELECT 1 FROM email_forwarders WHERE domain_id = ? AND source = ?').get(d.id, local)) bad('That address is already used by a forwarder or list');
+  const m = memberList(members);
+  if (m.length > 2000) bad('Lists are limited to 2000 members');
+  db.prepare(`INSERT INTO email_forwarders (user_id, domain_id, source, destination, kind, label) VALUES (?,?,?,?, 'list', ?)`).run(user.id, d.id, local, m.join(','), label ? v.noNewline(label, 'Description', 120) : null);
+  await sync();
+  return `${local}@${d.domain}`;
+}
+async function updateList(user, id, { members, label }) {
+  const f = db.prepare(`SELECT * FROM email_forwarders WHERE id = ? AND kind = 'list'`).get(id);
+  if (!f || f.user_id !== user.id) fail(404, 'Mailing list not found');
+  const m = members === undefined ? f.destination.split(',').filter(Boolean) : memberList(members);
+  if (m.length > 2000) bad('Lists are limited to 2000 members');
+  db.prepare('UPDATE email_forwarders SET destination = ?, label = ? WHERE id = ?').run(m.join(','), label === undefined ? f.label : (label ? v.noNewline(label, 'Description', 120) : null), f.id);
+  await sync();
+}
+async function removeList(user, id) {
+  const f = db.prepare(`SELECT * FROM email_forwarders WHERE id = ? AND kind = 'list'`).get(id);
+  if (!f || f.user_id !== user.id) fail(404, 'Mailing list not found');
+  db.prepare('DELETE FROM email_forwarders WHERE id = ?').run(f.id);
+  await sync();
+}
+
+// ---------- Mailbox maintenance ----------
+async function setStatus(user, id, active) {
+  const b = ownedBox(user, id);
+  db.prepare('UPDATE email_accounts SET suspended = ? WHERE id = ?').run(active ? 0 : 1, b.id);
+  await sync();
+}
+async function purge(user, id, { folder = 'INBOX', days = 30 }) {
+  const b = ownedBox(user, id);
+  if (!/^[A-Za-z0-9 ._*-]{1,60}$/.test(String(folder))) bad('Invalid folder');
+  const n = v.int(days, 0, 3650, 'Days');
+  const r = await run('doveadm', ['expunge', '-u', `${b.local}@${b.domain}`, 'mailbox', String(folder), 'savedbefore', `${n}d`], { allowFail: true });
+  if (r.code !== 0 && !/doesn't exist|not found/i.test(r.stderr)) bad(`Could not clean the mailbox: ${r.stderr.trim().slice(0, 200)}`);
+  await run('doveadm', ['quota', 'recalc', '-u', `${b.local}@${b.domain}`], { allowFail: true });
 }
 
 async function deliverability(user, domainId) {
@@ -208,4 +255,4 @@ function clientSettings() {
   return { incoming: host, outgoing: host, imap: 993, pop3: 995, smtp: 465, submission: 587, webmail: `https://${host}:${settings.get('port_webmail')}` };
 }
 
-module.exports = { sync, addDomain, removeDomain, list, create, setPassword, setQuota, remove, listForwarders, addForwarder, removeForwarder, deliverability, applyRelay, clientSettings, dkimRecord, ensureDkim, mailboxPath };
+module.exports = { listLists, createList, updateList, removeList, setStatus, purge, sync, addDomain, removeDomain, list, create, setPassword, setQuota, remove, listForwarders, addForwarder, removeForwarder, deliverability, applyRelay, clientSettings, dkimRecord, ensureDkim, mailboxPath };

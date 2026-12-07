@@ -56,6 +56,7 @@ app.use('/vendor/xterm', express.static(nm('@xterm/xterm'), { maxAge: '7d' }));
 app.use('/vendor/xterm-fit', express.static(nm('@xterm/addon-fit'), { maxAge: '7d' }));
 app.use('/vendor/codemirror', express.static(nm('codemirror'), { maxAge: '7d' }));
 app.use('/vendor/lucide', express.static(nm('lucide-static'), { maxAge: '7d' }));
+app.use('/vendor/font', express.static(nm('@fontsource-variable/plus-jakarta-sans'), { maxAge: '30d' }));
 app.use(express.static(path.join(config.root, 'public'), { maxAge: '1h', index: false }));
 const indexHtml = () => fs.readFileSync(path.join(config.root, 'public', 'index.html'), 'utf8');
 app.get('*', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('html').send(indexHtml()); });
@@ -84,7 +85,7 @@ every(5 * 60 * 1000, () => require('./services/backups').scheduledTick(), 60000)
 every(6 * 3600 * 1000, () => require('./services/updater').autoTick(), 30 * 60000);
 every(5 * 60 * 1000, () => require('./services/mailextras').autoresponderTick(), 20000);
 every(10 * 60 * 1000, () => require('./services/pma').cleanup(), 90000);
-every(24 * 3600 * 1000, () => { jobs.prune(30); db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()); db.prepare(`DELETE FROM audit WHERE created_at < datetime('now','-180 days')`).run(); }, 120000);
+every(24 * 3600 * 1000, () => { jobs.prune(30); bandwidth.prune(); db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()); db.prepare(`DELETE FROM audit WHERE created_at < datetime('now','-180 days')`).run(); }, 120000);
 
 (async () => {
   try { await require('./services/webserver').ensureGlobal(); } catch (e) { console.error('nginx global config:', e.message); }

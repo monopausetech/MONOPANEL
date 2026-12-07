@@ -1,15 +1,16 @@
 import { state, esc, icon, $$, fmtMB, fmtUsed, usageBar, copyText } from '../core.js';
 import { USER_GROUPS, openTool, refreshMe } from '../app.js';
+import { canUse } from '../meridian/shell.js';
 
 export async function render(el) {
   await refreshMe();
   const { summary: s, info, user } = state.me;
   let closed = [];
   try { closed = JSON.parse(localStorage.getItem('mp_closed') || '[]'); } catch (_) {}
-  const groups = USER_GROUPS.filter((g) => g.id !== 'vps' || s.vps.max > 0);
+  const groups = USER_GROUPS.filter((g) => g.id !== 'vps' || s.vps.max > 0).map((g) => ({ ...g, tools: g.tools.filter(([, , h]) => canUse(h)) })).filter((g) => g.tools.length);
   const stat = (label, used, max, unit = '') => `<div class="stat"><div class="row"><span>${label}</span><b>${used}${unit} / ${max ? max + unit : '∞'}</b></div>${usageBar(used, max)}</div>`;
   el.innerHTML = `
-  <div class="page-head" style="margin-bottom:16px"><h1>Tools</h1></div>
+  <div class="page-head" style="margin-bottom:16px"><h1>${document.documentElement.classList.contains('mer') ? 'All Tools' : 'Tools'}</h1></div>
   <div class="home">
     <div>${groups.map((g) => `
       <section class="group ${closed.includes(g.id) ? 'closed' : ''}" data-g="${g.id}">

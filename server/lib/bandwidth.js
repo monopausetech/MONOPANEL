@@ -23,20 +23,33 @@ function collect() {
   const lastNl = text.lastIndexOf('\n');
   if (lastNl < 0) return;
   const month = new Date().toISOString().slice(0, 7);
+  const day = new Date().toISOString().slice(0, 10);
   const agg = new Map();
   for (const line of text.slice(0, lastNl).split('\n')) {
-    const sp = line.indexOf(' ');
-    if (sp < 1) continue;
-    const host = line.slice(0, sp).toLowerCase().replace(/:\d+$/, '');
-    const bytes = parseInt(line.slice(sp + 1), 10) || 0;
-    const a = agg.get(host) || { bytes: 0, hits: 0 };
-    a.bytes += bytes; a.hits++;
+    // "$host $bytes_sent $remote_addr" (older lines have no address)
+    const [rawHost, rawBytes, ip] = line.split(' ');
+    if (!rawHost || rawBytes === undefined) continue;
+    const host = rawHost.toLowerCase().replace(/:\d+$/, '').replace(/^www\./, '');
+    const a = agg.get(host) || { bytes: 0, hits: 0, ips: new Set() };
+    a.bytes += parseInt(rawBytes, 10) || 0; a.hits++;
+    if (ip && a.ips.size < 200000) a.ips.add(ip);
     agg.set(host, a);
   }
   const up = db.prepare(`INSERT INTO bandwidth (domain, month, bytes, hits) VALUES (?,?,?,?) ON CONFLICT(domain, month) DO UPDATE SET bytes = bytes + excluded.bytes, hits = hits + excluded.hits`);
-  db.transaction(() => { for (const [host, a] of agg) up.run(host, month, a.bytes, a.hits); })();
+  const vday = db.prepare(`INSERT INTO visitor_days (domain, day, hits) VALUES (?,?,?) ON CONFLICT(domain, day) DO UPDATE SET hits = hits + excluded.hits`);
+  const vip = db.prepare('INSERT OR IGNORE INTO visitor_ips (domain, day, ip) VALUES (?,?,?)');
+  db.transaction(() => {
+    for (const [host, a] of agg) {
+      up.run(host, month, a.bytes, a.hits);
+      vday.run(host, day, a.hits);
+      for (const ip of a.ips) vip.run(host, day, ip);
+    }
+  })();
   settings.set('bw_offset', offset + Buffer.byteLength(text.slice(0, lastNl + 1)));
   settings.set('bw_inode', inode);
 }
 
-module.exports = { collect };
+// Keep ~5 weeks of per-day unique visitor data.
+function prune() { db.prepare(`DELETE FROM visitor_ips WHERE day < date('now','-35 days')`).run(); db.prepare(`DELETE FROM visitor_days WHERE day < date('now','-400 days')`).run(); }
+
+module.exports = { collect, prune };

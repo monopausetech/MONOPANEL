@@ -75,7 +75,13 @@ function checkThrottle(ip, user) {
   const a = attempts.get(throttleKey(ip, user)) || attempts.get(ip + '|*');
   if (a && a.count >= 10 && Date.now() - a.first < 15 * 60000) throw new HttpError(429, 'Too many failed logins. Try again in 15 minutes.');
 }
+// Failed panel logins go to a log fail2ban watches (jail "monopanel"), so repeat offenders get firewalled.
+const AUTH_LOG = '/var/log/monopanel-auth.log';
+function logFailure(ip, user) {
+  try { require('fs').appendFileSync(AUTH_LOG, `${new Date().toISOString()} MonoPanel login failed user=${String(user || '').replace(/[^A-Za-z0-9_.@-]/g, '?').slice(0, 64)} ip=${ip}\n`); } catch (_) {}
+}
 function recordFail(ip, user) {
+  logFailure(ip, user);
   for (const k of [throttleKey(ip, user), ip + '|*']) {
     const a = attempts.get(k);
     if (!a || Date.now() - a.first > 15 * 60000) attempts.set(k, { count: 1, first: Date.now() });
@@ -125,7 +131,7 @@ function destroySession(req, res) {
 }
 
 // ---------- API tokens ----------
-function userFromApiToken(headers) {
+function tokenUser(headers) {
   const h = String(headers.authorization || '');
   let token = null;
   let m = /^Bearer\s+(\S+)$/i.exec(h);
@@ -135,19 +141,30 @@ function userFromApiToken(headers) {
   if (!token) return null;
   const row = db.prepare('SELECT * FROM api_tokens WHERE token_hash = ?').get(sha256(token));
   if (!row) return null;
+  if (row.expires_at && new Date(row.expires_at).getTime() < Date.now()) return null;
   db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(now(), row.id);
-  return db.prepare(`SELECT * FROM users WHERE id = ? AND role = 'admin'`).get(row.user_id) || null;
+  return db.prepare(`SELECT * FROM users WHERE id = ? AND status != 'suspended'`).get(row.user_id) || null;
+}
+// WHM JSON API: administrator tokens only.
+function adminFromApiToken(headers) {
+  const u = tokenUser(headers);
+  return u && u.role === 'admin' ? u : null;
 }
 
 // ---------- Middleware ----------
 function authenticate(req, res, next) {
   const ctx = sessionFromHeaders(req.headers);
   if (ctx) { req.user = ctx.user; req.session = ctx.session; }
+  else if (req.headers.authorization) {
+    // API tokens (cPanel-style "Manage API Tokens"): Authorization: Bearer <token>
+    const u = tokenUser(req.headers);
+    if (u) { req.user = u; req.session = { id: null, impersonator_id: null }; req.viaToken = true; }
+  }
   next();
 }
 function requireAuth(req, res, next) {
   if (!req.user) return next(new HttpError(401, 'Please log in'));
-  if (req.method !== 'GET' && req.headers['x-requested-with'] !== 'MonoPanel') return next(new HttpError(403, 'Missing request header'));
+  if (req.method !== 'GET' && !req.viaToken && req.headers['x-requested-with'] !== 'MonoPanel') return next(new HttpError(403, 'Missing request header'));
   next();
 }
 function requireAdmin(req, res, next) {
@@ -173,6 +190,6 @@ function audit(req, action, detail = '') {
 
 module.exports = {
   hashPassword, verifyPassword, cryptSha512, totpSecret, totpVerify, base32Encode,
-  checkThrottle, recordFail, clearFails, createSession, destroySession, sessionFromHeaders, userFromApiToken,
+  checkThrottle, recordFail, clearFails, createSession, destroySession, sessionFromHeaders, userFromApiToken: adminFromApiToken, tokenUser,
   authenticate, requireAuth, requireAdmin, requireAccount, audit, parseCookies,
 };

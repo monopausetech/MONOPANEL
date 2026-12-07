@@ -51,14 +51,14 @@ export async function list(el, { add }) {
   if (add) openAdd(add);
 }
 
-export async function detail(el, { id, tab = 'overview' }) {
+export async function detail(el, { id, tab = 'overview', embed = false }) {
   const [d, php, vpsOpts] = await Promise.all([GET(U(`/domains/${id}`)), GET(U('/php')), vpsOptions()]);
   const isApp = d.type === 'node' || d.type === 'python';
   const tabs = [['overview', 'Overview'], ['settings', 'Settings'], ['ssl', 'SSL'], ...(['proxy', 'vps', 'redirect'].includes(d.type) ? [] : [['git', 'Git Deploy']]), ...(isApp ? [['app', 'Application']] : []), ...(d.type === 'laravel' ? [['laravel', 'Laravel']] : []), ['logs', 'Logs']];
-  el.innerHTML = pageHead({ title: d.domain, icon: 'globe', color: '#27ae60', crumbs: '<a href="#/domains">Domains</a> /', actions: `<a class="btn light" href="http${d.ssl ? 's' : ''}://${esc(d.domain)}" target="_blank" rel="noopener">${icon('external-link', 'sm')} Visit site</a>` })
+  el.innerHTML = embed ? '<div data-tab></div>' : pageHead({ title: d.domain, icon: 'globe', color: '#27ae60', crumbs: '<a href="#/domains">Domains</a> /', actions: `<a class="btn light" href="http${d.ssl ? 's' : ''}://${esc(d.domain)}" target="_blank" rel="noopener">${icon('external-link', 'sm')} Visit site</a>` })
     + `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/domains/${d.id}?tab=${k}" class="${k === tab ? 'active' : ''}">${l}</a>`).join('')}</div><div data-tab></div>`;
   const box = $('[data-tab]', el);
-  const reload = () => detail(el, { id, tab });
+  const reload = () => detail(el, { id, tab, embed });
 
   if (tab === 'overview') {
     const home = state.me.info.home;
@@ -145,7 +145,7 @@ export async function detail(el, { id, tab = 'overview' }) {
     box.innerHTML = `<div class="card"><header><h2>${d.type === 'node' ? 'Node.js' : 'Python'} application</h2>${statusBadge(d.status.app)}</header><div class="body">
       <dl class="kv"><dt>App root</dt><dd class="mono">${esc(d.app_root || d.doc_root)}</dd><dt>Start command</dt><dd class="mono">${esc(d.app_cmd)}</dd><dt>Port</dt><dd>${d.app_port} (set as $PORT)</dd></dl>
       <div class="btn-row mt"><button class="btn ok" data-act="app" data-a="start">${icon('play', 'sm')} Start</button><button class="btn light" data-act="app" data-a="restart">${icon('rotate-cw', 'sm')} Restart</button><button class="btn light" data-act="app" data-a="stop">${icon('square', 'sm')} Stop</button>
-      <button class="btn light" data-act="install">${icon('download', 'sm')} ${d.type === 'node' ? 'Run npm install' : 'Create venv & pip install'}</button><a class="btn light" href="#/domains/${d.id}?tab=logs">${icon('scroll-text', 'sm')} Logs</a></div></div></div>`;
+      <button class="btn light" data-act="install">${icon('download', 'sm')} ${d.type === 'node' ? 'Run npm install' : 'Create venv & pip install'}</button><a class="btn light" href="#/${embed ? 'websites' : 'domains'}/${d.id}?tab=logs">${icon('scroll-text', 'sm')} Logs</a></div></div></div>`;
     onActions(box, {
       app: async ({ a }) => { await POST(U(`/domains/${d.id}/app/${a}`)); toast(`App ${a}ed`); setTimeout(reload, 800); },
       install: async () => { const r = await POST(U(`/domains/${d.id}/install`)); watchJob(r.jobId, { title: 'Installing dependencies' }); },

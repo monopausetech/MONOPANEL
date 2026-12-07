@@ -10,6 +10,7 @@ const { ar, fail } = require('../lib/util');
 const r = express.Router();
 r.use(auth.requireAuth, (req, res, next) => {
   if (req.user.role === 'user' && req.user.status !== 'active') return next(fail(403, 'Account suspended'));
+  if (req.user.role === 'user' && !accounts.featureOn(req.user, 'vps')) return next(fail(403, 'VPS servers are not included in your hosting package'));
   next();
 });
 const owner = (req) => (req.user.role === 'admin' ? req.user : accounts.getUser(req.user.id));

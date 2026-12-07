@@ -30,6 +30,21 @@ const filesRouter = require('./files');
 
 const r = express.Router();
 r.use(auth.requireAuth, auth.requireAccount);
+
+// Feature Manager enforcement: map API paths to package features.
+const FEATURE_PATHS = [
+  [/^\/files(\/|$)/, 'filemanager'], [/^\/ftp(\/|$)/, 'ftp'], [/^\/(email|forwarders|autoresponders|spam|filters|lists)(\/|$)/, 'email'],
+  [/^\/(databases|dbusers|dbgrants|dbremote)(\/|$)/, 'databases'], [/^\/phpmyadmin$/, 'phpmyadmin'], [/^\/dns(\/|$)/, 'dns'],
+  [/^\/ssl(\/|$)/, 'ssl'], [/^\/backups(\/|$)/, 'backups'], [/^\/(git(\/|$)|domains\/\d+\/git)/, 'git'], [/^\/domains\/\d+\/wordpress$/, 'wordpress'],
+  [/^\/cron(\/|$)|^\/cron-email$/, 'cron'], [/^\/sshkeys(\/|$)/, 'ssh'], [/^\/tokens(\/|$)/, 'api'], [/^\/ai(\/|$)/, 'ai'], [/^\/(metrics|insights)(\/|$)/, 'metrics'],
+];
+r.use((req, res, next) => {
+  const off = accounts.disabledFeatures(req.account);
+  if (!off.length) return next();
+  for (const [rx, f] of FEATURE_PATHS) if (rx.test(req.path) && off.includes(f)) return next(fail(403, `${accounts.FEATURES[f]} is not included in your hosting package`));
+  if (off.includes('apps') && ['POST', 'PUT'].includes(req.method) && /^\/domains(\/\d+)?$/.test(req.path) && ['node', 'python'].includes(req.body && req.body.type)) return next(fail(403, 'Node.js & Python apps are not included in your hosting package'));
+  next();
+});
 const U = (req) => accounts.getUser(req.account.id);
 const ok = (res, extra = {}) => res.json({ ok: true, ...extra });
 const log = (req, action, detail) => auth.audit(req, action, detail);
@@ -415,6 +430,61 @@ r.get('/jobs/:id', (req, res) => {
 });
 
 // ---------- Files ----------
+
+// ---------- Meridian: insights ----------
+const insights = require('../services/insights');
+r.get('/overview', ar(async (req, res) => {
+  const o = await insights.overview(U(req));
+  res.json({ ...o, features: accounts.disabledFeatures(req.account), ai: require('../services/assistant').available() && accounts.featureOn(req.account, 'ai') });
+}));
+r.get('/insights/traffic', (req, res) => res.json(insights.traffic(U(req), /^\d{4}-\d\d$/.test(req.query.month || '') ? req.query.month : undefined)));
+r.get('/insights/errors', ar(async (req, res) => res.json(await insights.recentErrors(U(req), { limit: parseInt(req.query.limit, 10) || 300, q: req.query.q }))));
+r.post('/ssl/autossl', ar(async (req, res) => {
+  const user = U(req);
+  const ids = db.prepare(`SELECT id FROM domains WHERE user_id = ? AND kind != 'alias' AND (ssl = 0 OR ssl_expires < datetime('now', '+14 days'))`).all(user.id).map((d) => d.id);
+  res.json({ jobs: ids.map((id) => ssl.queueIssue(user, id, {})), count: ids.length });
+}));
+
+// ---------- Mailing lists ----------
+r.get('/lists', (req, res) => res.json(email.listLists(U(req))));
+r.post('/lists', ar(async (req, res) => { const a = await email.createList(U(req), req.body); log(req, 'list.create', a); ok(res, { address: a }); }));
+r.put('/lists/:id', ar(async (req, res) => { await email.updateList(U(req), req.params.id, req.body); ok(res); }));
+r.delete('/lists/:id', ar(async (req, res) => { await email.removeList(U(req), req.params.id); log(req, 'list.delete', req.params.id); ok(res); }));
+r.put('/email/:id/status', ar(async (req, res) => { await email.setStatus(U(req), req.params.id, bool(req.body.active)); ok(res); }));
+r.post('/email/:id/purge', ar(async (req, res) => { await email.purge(U(req), req.params.id, req.body); log(req, 'email.purge', req.params.id); ok(res); }));
+
+// ---------- API tokens (Manage API Tokens) ----------
+r.get('/tokens', (req, res) => res.json(db.prepare('SELECT id, name, created_at, last_used_at, expires_at FROM api_tokens WHERE user_id = ? ORDER BY id DESC').all(req.account.id)));
+r.post('/tokens', ar(async (req, res) => {
+  if (req.viaToken) bad('Create API tokens from the panel, not with another token');
+  const name = v.noNewline(String(req.body.name || '').trim() || 'API token', 'Name', 60);
+  const days = parseInt(req.body.expiresDays, 10) || 0;
+  const token = randomToken(32);
+  db.prepare('INSERT INTO api_tokens (user_id, name, token_hash, expires_at) VALUES (?,?,?,?)').run(req.account.id, name, require('../lib/util').sha256(token), days > 0 ? new Date(Date.now() + days * 86400000).toISOString() : null);
+  log(req, 'token.create', name);
+  res.json({ token, name });
+}));
+r.delete('/tokens/:id', (req, res) => { db.prepare('DELETE FROM api_tokens WHERE id = ? AND user_id = ?').run(req.params.id, req.account.id); log(req, 'token.delete', req.params.id); ok(res); });
+
+// ---------- DNS lookup tool (Track DNS) ----------
+r.get('/tools/dns', ar(async (req, res) => {
+  const host = v.hostname(String(req.query.host || '').trim().replace(/\.$/, ''));
+  const types = ['A', 'AAAA', 'CNAME', 'MX', 'NS', 'TXT', 'SOA', 'CAA'];
+  const R = new (require('dns').promises.Resolver)({ timeout: 3000, tries: 1 });
+  if (req.query.server && /^[0-9a-f.:]+$/i.test(req.query.server)) R.setServers([req.query.server]);
+  const out = {};
+  await Promise.all(types.map(async (t) => {
+    try {
+      const x = await R.resolve(host, t);
+      out[t] = (Array.isArray(x) ? x : [x]).map((r) => (typeof r === 'string' ? r : Array.isArray(r) ? r.join('') : t === 'MX' ? `${r.priority} ${r.exchange}` : t === 'SOA' ? `${r.nsname} ${r.hostmaster} ${r.serial}` : t === 'CAA' ? `${r.critical} ${Object.keys(r).find((k) => k !== 'critical')} "${Object.values(r)[1]}"` : JSON.stringify(r)));
+    } catch (_) { out[t] = []; }
+  }));
+  res.json({ host, records: out });
+}));
+
+// ---------- AI Assistant ----------
+r.post('/ai', ar(async (req, res) => res.json(await require('../services/assistant').ask(U(req), req.body || {}))));
+
 r.use('/files', filesRouter((req) => files.scopeForUser(req.account)));
 
 module.exports = r;

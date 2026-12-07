@@ -198,6 +198,16 @@ ensureColumn('users', 'owner_id', 'owner_id INTEGER');
 ensureColumn('users', 'max_accounts', 'max_accounts INTEGER DEFAULT 0');
 ensureColumn('packages', 'reseller_ok', 'reseller_ok INTEGER DEFAULT 1');
 ensureColumn('domains', 'error_pages', "error_pages TEXT DEFAULT '{}'");
+// v1.2 — Meridian UI, user API tokens, mailing lists, feature manager, visitors
+ensureColumn('users', 'ui_prefs', "ui_prefs TEXT DEFAULT '{}'");
+ensureColumn('users', 'password_changed_at', 'password_changed_at TEXT');
+ensureColumn('api_tokens', 'expires_at', 'expires_at TEXT');
+ensureColumn('email_forwarders', 'kind', "kind TEXT DEFAULT 'forward'");
+ensureColumn('email_forwarders', 'label', 'label TEXT');
+ensureColumn('email_accounts', 'suspended', 'suspended INTEGER DEFAULT 0');
+ensureColumn('packages', 'features', "features TEXT DEFAULT '[]'");
+db.exec(`CREATE TABLE IF NOT EXISTS visitor_ips (domain TEXT NOT NULL, day TEXT NOT NULL, ip TEXT NOT NULL, PRIMARY KEY(domain, day, ip)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS visitor_days (domain TEXT NOT NULL, day TEXT NOT NULL, hits INTEGER DEFAULT 0, PRIMARY KEY(domain, day));`);
 
 if (!db.prepare('SELECT 1 FROM packages LIMIT 1').get()) {
   const ins = db.prepare(`INSERT INTO packages (name, disk_mb, bandwidth_mb, max_domains, max_dbs, max_emails, max_ftp, max_vps, vps_cpu, vps_ram_mb, vps_disk_gb, shell)
