@@ -22,6 +22,8 @@ export const DEL = (u, b) => api('DELETE', u, b);
 // account-scoped base
 export const U = (p) => `/api/u${p}`;
 export const A = (p) => `/api/admin${p}`;
+// Account-management base: resellers use their own scoped API
+export const B = (p) => (state.me && state.me.user.role === 'reseller' ? `/api/reseller${p}` : `/api/admin${p}`);
 
 // ---------- Helpers ----------
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -224,7 +226,8 @@ export const loading = () => '<div class="loading"><span class="spin"></span></d
 
 // ---------- Jobs ----------
 export function watchJob(jobId, { title = 'Working…', onDone, base } = {}) {
-  const url = base || (state.me && state.me.user.role === 'admin' ? A('/jobs/') : U('/jobs/'));
+  const role = state.me && state.me.user.role;
+  const url = base || (role === 'admin' ? A('/jobs/') : role === 'reseller' ? '/api/reseller/jobs/' : U('/jobs/'));
   const m = modal({ title, size: 'lg', body: `<div class="flex mb"><span class="spin" data-spin></span><b data-st>Queued</b></div><pre class="log" data-log></pre>`, buttons: [{ label: 'Close', cls: 'light' }] });
   let offset = 0, stopped = false;
   const logEl = $('[data-log]', m.el);

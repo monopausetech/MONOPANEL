@@ -75,6 +75,8 @@ function servicesList() {
     { name: 'postfix', label: 'Postfix (SMTP)' },
     { name: 'dovecot', label: 'Dovecot (IMAP/POP3)' },
     { name: 'opendkim', label: 'OpenDKIM' },
+    { name: 'rspamd', label: 'Rspamd (spam filter)' },
+    { name: 'redis-server', label: 'Redis' },
     { name: 'named', label: 'BIND DNS server' },
     { name: 'pure-ftpd', label: 'Pure-FTPd' },
     { name: 'incus', label: 'Incus (VPS)' },

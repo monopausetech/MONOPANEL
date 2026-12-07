@@ -101,6 +101,59 @@ export async function openEditor(base, path, { readOnly = false, onSaved, absPat
   $('[data-keys]', wrap).onclick = () => modal({ title: 'Keyboard shortcuts', body: `<table class="tbl">${[['Ctrl/⌘ + S', 'Save changes'], ['Ctrl/⌘ + F', 'Search'], ['Ctrl/⌘ + G', 'Find next'], ['Shift + Ctrl/⌘ + G', 'Find previous'], ['Shift + Ctrl/⌘ + F', 'Replace'], ['Alt + G', 'Go to line'], ['Ctrl/⌘ + Z', 'Undo'], ['Ctrl/⌘ + Y', 'Redo'], ['Tab / Shift + Tab', 'Indent / outdent selection'], ['Ctrl/⌘ + A', 'Select all']].map(([k, d]) => `<tr><td class="mono">${k}</td><td>${d}</td></tr>`).join('')}</table>` });
 }
 
+// Visual HTML editor (cPanel “HTML Editor”): WYSIWYG in a sandboxed frame with a source view.
+export async function openHtmlEditor(base, path, { absPath, onSaved } = {}) {
+  const file = await GET(`${base}/read?path=${encodeURIComponent(path)}`);
+  const wrap = document.createElement('div');
+  wrap.className = 'cfm-editor';
+  const B = (cmd, ic, title, val) => `<button class="ed-btn" data-cmd="${cmd}"${val ? ` data-val="${val}"` : ''} title="${title}">${icon(ic, 'sm')}</button>`;
+  wrap.innerHTML = `
+    <div class="ed-top"><div class="ed-title">${icon('pen-tool')} <span>HTML Editor: <b class="mono">${esc(absPath || path)}</b></span></div>
+      <div class="ed-actions"><span class="ed-state"></span><button class="btn" data-save>${icon('save', 'sm')} Save Changes</button><button class="btn light" data-close>Close</button></div></div>
+    <div class="ed-bar">
+      <select data-block><option value="p">Paragraph</option><option value="h1">Heading 1</option><option value="h2">Heading 2</option><option value="h3">Heading 3</option><option value="blockquote">Quote</option><option value="pre">Code</option></select>
+      ${B('bold', 'bold', 'Bold')}${B('italic', 'italic', 'Italic')}${B('underline', 'underline', 'Underline')}${B('strikeThrough', 'strikethrough', 'Strike')}<span class="ed-sep"></span>
+      ${B('insertUnorderedList', 'list', 'Bulleted list')}${B('insertOrderedList', 'list-ordered', 'Numbered list')}${B('justifyLeft', 'align-left', 'Left')}${B('justifyCenter', 'align-center', 'Center')}${B('justifyRight', 'align-right', 'Right')}<span class="ed-sep"></span>
+      ${B('createLink', 'link', 'Link')}${B('unlink', 'unlink', 'Remove link')}${B('insertImage', 'image', 'Image')}${B('insertHorizontalRule', 'minus', 'Line')}${B('removeFormat', 'remove-formatting', 'Clear formatting')}<span class="ed-sep"></span>
+      ${B('undo', 'undo-2', 'Undo')}${B('redo', 'redo-2', 'Redo')}<span class="grow"></span>
+      <label class="check"><input type="checkbox" data-src> Source</label>
+    </div>
+    <div class="ed-body" style="display:flex"><iframe data-frame sandbox="allow-same-origin" style="flex:1;border:0;background:#fff"></iframe><textarea data-text class="hidden" spellcheck="false" style="flex:1;border:0;padding:12px;font-family:var(--mono);font-size:13px;resize:none"></textarea></div>`;
+  document.body.appendChild(wrap);
+  document.body.style.overflow = 'hidden';
+  const frame = $('[data-frame]', wrap), text = $('[data-text]', wrap), st = $('.ed-state', wrap);
+  const doc = () => frame.contentDocument;
+  frame.srcdoc = file.content || '<!doctype html><html><head><meta charset="utf-8"></head><body><p></p></body></html>';
+  let dirty = false;
+  const mark = () => { dirty = true; st.textContent = 'Unsaved changes'; st.className = 'ed-state warn'; };
+  frame.onload = () => { doc().designMode = 'on'; doc().addEventListener('input', mark); };
+  const serialize = () => {
+    if (!text.classList.contains('hidden')) return text.value;
+    const dt = doc().doctype ? `<!DOCTYPE ${doc().doctype.name}>\n` : '';
+    doc().designMode = 'off'; const html = dt + doc().documentElement.outerHTML; doc().designMode = 'on';
+    return html;
+  };
+  $('.ed-bar', wrap).addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmd]'); if (!b) return;
+    let val = null;
+    if (b.dataset.cmd === 'createLink') { val = prompt('Link URL', 'https://'); if (!val) return; }
+    if (b.dataset.cmd === 'insertImage') { val = prompt('Image URL'); if (!val) return; }
+    doc().execCommand(b.dataset.cmd, false, val); frame.focus(); mark();
+  });
+  $('[data-block]', wrap).onchange = (e) => { doc().execCommand('formatBlock', false, e.target.value); mark(); };
+  $('[data-src]', wrap).onchange = (e) => {
+    if (e.target.checked) { text.value = serialize(); text.classList.remove('hidden'); frame.classList.add('hidden'); }
+    else { frame.srcdoc = text.value; text.classList.add('hidden'); frame.classList.remove('hidden'); }
+  };
+  text.addEventListener('input', mark);
+  const save = async () => { await POST(`${base}/write`, { path, content: serialize() }); dirty = false; st.textContent = `Saved ${new Date().toLocaleTimeString()}`; st.className = 'ed-state ok'; if (onSaved) onSaved(); };
+  $('[data-save]', wrap).onclick = () => save().catch(toastErr);
+  $('[data-close]', wrap).onclick = async () => {
+    if (dirty && !(await confirmBox('You have unsaved changes. Close without saving?', { ok: 'Close without saving', danger: true }))) return;
+    wrap.remove(); document.body.style.overflow = '';
+  };
+}
+
 export async function render(el, { base, label = 'Home', path: startPath }) {
   const userScope = base.startsWith('/api/u/');
   const prefKey = `mp_fm_prefs_${base}`;
@@ -130,6 +183,7 @@ export async function render(el, { base, label = 'Home', path: startPath }) {
       ${userScope ? `<button data-a="restore" data-need="1" data-trash-only>${icon('undo-2')}<span>Restore</span></button>` : ''}
       <button data-a="rename" data-need="one">${icon('pencil-line')}<span>Rename</span></button>
       <button data-a="edit" data-need="file">${icon('file-pen-line')}<span>Edit</span></button>
+      <button data-a="htmledit" data-need="html">${icon('pen-tool')}<span>HTML Editor</span></button>
       <button data-a="permissions" data-need="1">${icon('key-round')}<span>Permissions</span></button>
       <button data-a="view" data-need="file">${icon('eye')}<span>View</span></button>
       <button data-a="extract" data-need="archive">${icon('package-open')}<span>Extract</span></button>
@@ -174,6 +228,7 @@ export async function render(el, { base, label = 'Home', path: startPath }) {
       if (need === 'one') on = sel.length === 1;
       if (need === 'file') on = sel.length === 1 && sel[0].type === 'file';
       if (need === 'archive') on = sel.length === 1 && sel[0].type === 'file' && ARCHIVE.test(sel[0].name);
+      if (need === 'html') on = sel.length === 1 && sel[0].type === 'file' && /\.html?$/i.test(sel[0].name);
       if (S.trash) on = (b.hasAttribute('data-trash-ok') || b.hasAttribute('data-trash-only')) && sel.length > 0;
       else if (b.hasAttribute('data-trash-only')) on = false;
       b.disabled = !on;
@@ -296,6 +351,7 @@ export async function render(el, { base, label = 'Home', path: startPath }) {
       ['download', 'Download', actions.download],
       one && !isDir && ['eye', 'View', actions.view],
       one && !isDir && ['file-pen-line', 'Edit', actions.edit],
+      one && !isDir && /\.html?$/i.test(one.name) && ['pen-tool', 'HTML Editor', actions.htmledit],
       ['move', 'Move', actions.move], ['copy', 'Copy', actions.copy],
       one && ['pencil-line', 'Rename', actions.rename],
       ['key-round', 'Change Permissions', actions.permissions],
@@ -366,6 +422,7 @@ export async function render(el, { base, label = 'Home', path: startPath }) {
     rename: () => { const i = selected()[0]; formModal({ title: 'Rename', fields: [{ name: 'name', label: 'Enter the new file name:', value: i.name, required: true }], submit: 'Rename File',
       onSubmit: async (v) => { await POST(`${base}/rename`, { path: pathOf(i), name: v.name }); toast('Renamed'); reload(); resetTree(); } }); },
     edit: () => { const i = selected()[0]; if (i.size > 5 * 1024 * 1024) throw new Error('This file is too large to edit in the browser (5 MB max). Download it instead.'); return openEditor(base, pathOf(i), { onSaved: reload, absPath: abs(pathOf(i)) }); },
+    htmledit: () => { const i = selected()[0]; return openHtmlEditor(base, pathOf(i), { absPath: abs(pathOf(i)), onSaved: reload }); },
     view: () => {
       const i = selected()[0];
       if (IMAGE.test(i.name)) return modal({ title: abs(pathOf(i)), size: 'lg', body: `<div style="text-align:center;background:#f4f6f9;padding:10px"><img src="${base}/download?path=${encodeURIComponent(pathOf(i))}" style="max-width:100%;max-height:70vh"></div>` });

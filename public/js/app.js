@@ -10,6 +10,8 @@ import * as secV from './views/security.js';
 import * as advV from './views/advanced.js';
 import * as vpsV from './views/vps.js';
 import * as adminV from './views/admin.js';
+import * as mailV from './views/mailmore.js';
+import * as webV from './views/webtools.js';
 
 // ---------- Tool catalogue (cPanel-style home groups) ----------
 export const USER_GROUPS = [
@@ -18,23 +20,23 @@ export const USER_GROUPS = [
     ['Backup', 'database-backup', '#/backups'], ['Git™ Version Control', 'git-branch', '#/git']] },
   { id: 'databases', title: 'Databases', colors: ['#f2994a', '#e07b24', '#d66b1e', '#c45c1a'], tools: [
     ['MySQL® Databases', 'database', '#/databases'], ['MySQL® Database Wizard', 'wand-sparkles', '#/db-wizard'],
-    ['phpMyAdmin', 'table-2', '/phpmyadmin/', true], ['Remote MySQL®', 'network', '#/remote-mysql']] },
+    ['phpMyAdmin', 'table-2', '@phpmyadmin', true], ['Remote MySQL®', 'network', '#/remote-mysql']] },
   { id: 'domains', title: 'Domains', colors: ['#27ae60', '#1f9d55', '#2c9f6b', '#178a64'], tools: [
-    ['Domains', 'globe', '#/domains'], ['Redirects', 'arrow-right-left', '#/redirects'], ['Zone Editor', 'list', '#/zone-editor'], ['Subdomains', 'git-fork', '#/domains?add=sub']] },
+    ['Domains', 'globe', '#/domains'], ['Redirects', 'arrow-right-left', '#/redirects'], ['Zone Editor', 'list', '#/zone-editor'], ['Subdomains', 'git-fork', '#/domains?add=sub'], ['Aliases', 'link', '#/domains?add=alias']] },
   { id: 'email', title: 'Email', colors: ['#eb5757', '#d64545', '#e0663f', '#c9474f', '#b9415f'], tools: [
-    ['Email Accounts', 'mail', '#/email'], ['Forwarders', 'forward', '#/forwarders'], ['Email Routing', 'route', '#/email-routing'],
-    ['Email Deliverability', 'mail-check', '#/deliverability'], ['Webmail', 'inbox', '@webmail', true]] },
+    ['Email Accounts', 'mail', '#/email'], ['Forwarders', 'forward', '#/forwarders'], ['Email Routing', 'route', '#/email-routing'], ['Autoresponders', 'message-square-reply', '#/autoresponders'],
+    ['Email Filters', 'filter', '#/email-filters'], ['Spam Filters', 'shield-ban', '#/spam'], ['Track Delivery', 'mail-search', '#/track-delivery'], ['Email Deliverability', 'mail-check', '#/deliverability'], ['Webmail', 'inbox', '@webmail', true]] },
   { id: 'metrics', title: 'Metrics', colors: ['#9b51e0', '#8a44d1', '#7b3fc4', '#6c3bb5'], tools: [
-    ['Visitors', 'users', '#/visitors'], ['Errors', 'triangle-alert', '#/errors'], ['Bandwidth', 'chart-column', '#/bandwidth'], ['Resource Usage', 'gauge', '#/resources']] },
+    ['Visitors', 'users', '#/visitors'], ['Errors', 'triangle-alert', '#/errors'], ['Bandwidth', 'chart-column', '#/bandwidth'], ['Raw Access', 'file-down', '#/raw-access'], ['Resource Usage', 'gauge', '#/resources']] },
   { id: 'security', title: 'Security', colors: ['#2d9cdb', '#2386c0', '#1f77ab', '#1b6a99', '#175b85'], tools: [
     ['SSL/TLS Status', 'shield-check', '#/ssl'], ['SSH Access', 'key-round', '#/ssh'], ['IP Blocker', 'ban', '#/ipblocker'],
-    ['Directory Privacy', 'lock', '#/privacy'], ['Two-Factor Authentication', 'fingerprint', '#/2fa']] },
+    ['Directory Privacy', 'lock', '#/privacy'], ['Hotlink Protection', 'link-2-off', '#/hotlink'], ['Two-Factor Authentication', 'fingerprint', '#/2fa']] },
   { id: 'software', title: 'Software', colors: ['#0f9d8a', '#13897a', '#2b8a6e', '#3b7f5f', '#4a7451', '#16766b'], tools: [
     ['MultiPHP Manager', 'layers', '#/multiphp'], ['MultiPHP INI Editor', 'sliders-horizontal', '#/phpini'], ['Setup Node.js App', 'hexagon', '#/apps/node'],
     ['Setup Python App', 'code', '#/apps/python'], ['Laravel Manager', 'flame', '#/laravel'], ['WordPress Installer', 'rocket', '#/wordpress']] },
   { id: 'vps', title: 'VPS Servers', colors: ['#334e8c', '#28407a'], tools: [['VPS Manager', 'boxes', '#/vps'], ['Create a VPS', 'circle-plus', '#/vps?create=1']] },
   { id: 'advanced', title: 'Advanced', colors: ['#4f5d75', '#5b6b84', '#475569', '#3f4b5e'], tools: [
-    ['Terminal', 'terminal', '#/terminal'], ['Cron Jobs', 'calendar-clock', '#/cron'], ['Process Manager', 'cpu', '#/processes'], ['Jobs & Logs', 'list-checks', '#/jobs']] },
+    ['Terminal', 'terminal', '#/terminal'], ['Cron Jobs', 'calendar-clock', '#/cron'], ['Indexes', 'list-tree', '#/indexes'], ['Error Pages', 'file-warning', '#/error-pages'], ['Process Manager', 'cpu', '#/processes'], ['Jobs & Logs', 'list-checks', '#/jobs']] },
   { id: 'prefs', title: 'Preferences', colors: ['#6b7280', '#64748b'], tools: [['Password & Security', 'lock-keyhole', '#/password'], ['Contact Information', 'at-sign', '#/contact']] },
 ];
 
@@ -44,7 +46,7 @@ const USER_NAV = [
 ];
 export const ADMIN_NAV = [
   ['Server', [['Dashboard', 'gauge', '#/'], ['Service Manager', 'server-cog', '#/services'], ['Terminal', 'terminal', '#/terminal'], ['File Manager', 'folder-tree', '#/files']]],
-  ['Accounts', [['List Accounts', 'users', '#/accounts'], ['Create Account', 'user-plus', '#/accounts/new'], ['Packages', 'package', '#/packages'], ['cPanel Transfer', 'cloud-download', '#/transfer']]],
+  ['Accounts', [['List Accounts', 'users', '#/accounts'], ['Create Account', 'user-plus', '#/accounts/new'], ['Packages', 'package', '#/packages'], ['Resellers', 'briefcase', '#/resellers'], ['cPanel Transfer', 'cloud-download', '#/transfer']]],
   ['VPS', [['VPS Servers', 'boxes', '#/vps']]],
   ['DNS', [['DNS Zones', 'list', '#/dns']]],
   ['Security', [['Firewall', 'shield', '#/firewall'], ['API Tokens', 'key', '#/tokens'], ['Administrators', 'user-cog', '#/admins'], ['Activity Log', 'history', '#/audit']]],
@@ -88,12 +90,13 @@ function renderLogin(need2fa = false, saved = {}) {
 // ---------- Shell ----------
 function renderShell() {
   const me = state.me.user;
-  const isAdmin = me.role === 'admin';
+  const isAdmin = me.role === 'admin' || me.role === 'reseller';
+  const NAV = me.role === 'reseller' ? RESELLER_NAV : ADMIN_NAV;
   const navHtml = isAdmin
-    ? `<div class="side-search"><input type="search" placeholder="Search functions…" data-navsearch></div>` + ADMIN_NAV.map(([sec, items]) => `<div class="sec">${sec}</div>` + items.map(([l, ic, h]) => `<a href="${h}" data-nav="${h}">${icon(ic)}<span>${l}</span></a>`).join('')).join('')
+    ? `<div class="side-search"><input type="search" placeholder="Search functions…" data-navsearch></div>` + NAV.map(([sec, items]) => `<div class="sec">${sec}</div>` + items.map(([l, ic, h]) => `<a href="${h}" data-nav="${h}">${icon(ic)}<span>${l}</span></a>`).join('')).join('')
     : USER_NAV.map(([l, ic, h]) => `<a href="${h}" data-nav="${h}">${icon(ic)}<span>${l}</span></a>`).join('');
   document.body.innerHTML = `<div id="app">
-    <aside class="sidebar"><a class="brand" href="#/">${logoHtml()}</a><nav>${navHtml}</nav><div class="foot">${esc(state.meta.name)} v${esc(state.meta.version)}${isAdmin ? ' · Admin' : ''}</div></aside>
+    <aside class="sidebar"><a class="brand" href="#/">${logoHtml()}</a><nav>${navHtml}</nav><div class="foot">${esc(state.meta.name)} v${esc(state.meta.version)}${me.role === 'admin' ? ' · Admin' : me.role === 'reseller' ? ' · Reseller' : ''}</div></aside>
     <div class="main">
       ${state.me.impersonator ? `<div class="impersonate">${icon('user-check')} You are logged in as <b>${esc(me.username)}</b> (from admin ${esc(state.me.impersonator.username)}). <button class="btn sm" data-return>Return to Admin</button></div>` : ''}
       <header class="topbar">
@@ -119,18 +122,18 @@ function renderShell() {
   const logout = async () => { await POST('/api/logout'); state.me = null; location.hash = '#/login'; boot(); };
   $('[data-logout]').onclick = logout; $('[data-logout2]').onclick = logout;
   const ret = $('[data-return]'); if (ret) ret.onclick = async () => { await POST('/api/me/return'); location.hash = '#/accounts'; boot(); };
-  setupSearch(isAdmin);
+  setupSearch(isAdmin ? NAV : null);
   const ns = $('[data-navsearch]');
   if (ns) ns.oninput = () => { const q = ns.value.toLowerCase(); $$('.sidebar nav a').forEach((a) => a.classList.toggle('hidden', !!q && !a.textContent.toLowerCase().includes(q))); };
 }
 
-function searchIndex(isAdmin) {
-  if (isAdmin) return ADMIN_NAV.flatMap(([sec, items]) => items.map(([l, ic, h]) => ({ label: l, icon: ic, href: h, group: sec })));
+function searchIndex(nav) {
+  if (nav) return nav.flatMap(([sec, items]) => items.map(([l, ic, h]) => ({ label: l, icon: ic, href: h, group: sec })));
   return USER_GROUPS.flatMap((g) => g.tools.map(([l, ic, h]) => ({ label: l, icon: ic, href: h, group: g.title })));
 }
-function setupSearch(isAdmin) {
+function setupSearch(nav) {
   const input = $('[data-search]'); const box = $('.search-results');
-  const idx = searchIndex(isAdmin);
+  const idx = searchIndex(nav);
   let sel = 0, items = [];
   const render = () => {
     const q = input.value.trim().toLowerCase();
@@ -150,7 +153,16 @@ function setupSearch(isAdmin) {
   input.onblur = () => setTimeout(() => box.classList.add('hidden'), 150);
   document.addEventListener('keydown', (e) => { if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && !document.activeElement.closest('.xterm, .CodeMirror')) { e.preventDefault(); input.focus(); } });
 }
+export const RESELLER_NAV = [
+  ['Reseller', [['Dashboard', 'gauge', '#/'], ['List Accounts', 'users', '#/accounts'], ['Create Account', 'user-plus', '#/accounts/new'], ['Jobs', 'list-checks', '#/jobs'], ['Password & 2FA', 'lock-keyhole', '#/password']]],
+];
+export async function openPma() {
+  const w = window.open('about:blank', '_blank');
+  try { const r = await POST('/api/u/phpmyadmin'); if (w) w.location = r.url; else location.href = r.url; }
+  catch (e) { if (w) w.close(); toastErr(e); }
+}
 export function openTool(href) {
+  if (href === '@phpmyadmin') return openPma();
   if (href === '@webmail') return window.open(state.me.info.webmail, '_blank');
   if (!href.startsWith('#')) return window.open(href, '_blank');
   location.hash = href;
@@ -188,6 +200,14 @@ function registerUserRoutes() {
   route('/2fa', secV.twofa);
   route('/password', secV.password);
   route('/contact', secV.contact);
+  route('/spam', mailV.spam);
+  route('/autoresponders', mailV.autoresponders);
+  route('/email-filters', mailV.filters);
+  route('/track-delivery', mailV.track);
+  route('/error-pages', webV.errorPages);
+  route('/indexes', webV.indexes);
+  route('/hotlink', webV.hotlink);
+  route('/raw-access', webV.rawAccess);
   route('/multiphp', softV.multiphp);
   route('/phpini', softV.phpini);
   route('/apps/:type', softV.apps);
@@ -208,6 +228,7 @@ function registerAdminRoutes() {
   route('/accounts/new', adminV.createAccount);
   route('/accounts/:id', adminV.account);
   route('/packages', adminV.packages);
+  route('/resellers', adminV.resellers);
   route('/transfer', adminV.transfer);
   route('/vps', vpsV.list);
   route('/vps/:id', vpsV.detail);
@@ -221,6 +242,16 @@ function registerAdminRoutes() {
   route('/settings', adminV.settings);
   route('/updates', adminV.updates);
   route('/jobs', (el, p) => advV.jobs(el, { ...p, base: '/api/admin/jobs', admin: true }));
+  route('/password', secV.password);
+  route('/2fa', secV.twofa);
+}
+
+function registerResellerRoutes() {
+  route('/', adminV.resellerDashboard);
+  route('/accounts', adminV.accounts);
+  route('/accounts/new', adminV.createAccount);
+  route('/accounts/:id', adminV.account);
+  route('/jobs', (el, p) => advV.jobs(el, { ...p, base: '/api/reseller/jobs', admin: true }));
   route('/password', secV.password);
   route('/2fa', secV.twofa);
 }
@@ -257,7 +288,7 @@ async function boot() {
   if (location.hash === '#/login') location.hash = '#/';
   renderShell();
   clearRoutes();
-  if (state.me.user.role === 'admin') registerAdminRoutes(); else registerUserRoutes();
+  if (state.me.user.role === 'admin') registerAdminRoutes(); else if (state.me.user.role === 'reseller') registerResellerRoutes(); else registerUserRoutes();
   navigate();
 }
 

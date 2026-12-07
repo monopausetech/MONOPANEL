@@ -22,7 +22,10 @@ async function sync(userId) {
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user || !user.linux_user) return;
   if (user.status !== 'active') { await run('crontab', ['-u', user.linux_user, '-r'], { allowFail: true }); return; }
-  const lines = ['# Managed by MonoPanel — edit in the panel (Cron Jobs). Manual changes are overwritten.', 'SHELL=/bin/bash',
+  const pkg = require('./accounts').getPackage(user);
+  const jail = require('../lib/jail');
+  const shell = +pkg.shell === 2 || !jail.available() ? '/bin/bash' : jail.JAIL; // cron runs jailed unless the package has full shell
+  const lines = ['# Managed by MonoPanel — edit in the panel (Cron Jobs). Manual changes are overwritten.', `SHELL=${shell}`,
     `PATH=${config.etcDir}/php-bin/${require('./webserver').defaultPhp()}:/usr/local/bin:/usr/bin:/bin`,
     `MAILTO="${user.cron_email || ''}"`, ''];
   for (const d of db.prepare(`SELECT * FROM domains WHERE user_id = ? AND type = 'laravel' AND laravel_scheduler = 1`).all(userId)) {

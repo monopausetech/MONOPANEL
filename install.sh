@@ -68,7 +68,7 @@ ok "Hostname $HOST, public IP $SERVER_IP"
 step "Installing base packages"
 apt-get update -qq
 apt-get install -y -qq curl wget git unzip zip tar gzip bzip2 xz-utils rsync acl cron ca-certificates gnupg lsb-release \
-  software-properties-common build-essential python3 python3-venv python3-pip openssl openssh-client openssh-server ufw logrotate dnsutils sqlite3 jq >/dev/null
+  software-properties-common build-essential python3 python3-venv python3-pip openssl openssh-client openssh-server ufw logrotate dnsutils sqlite3 jq rsyslog bubblewrap >/dev/null
 ok "Base packages"
 
 step "Installing Node.js"
@@ -108,7 +108,7 @@ echo "postfix postfix/main_mailer_type select Internet Site" | debconf-set-selec
 echo "postfix postfix/mailname string $HOST" | debconf-set-selections
 echo "pure-ftpd pure-ftpd/standalone-or-inetd select standalone" | debconf-set-selections 2>/dev/null || true
 apt-get install -y -qq nginx apache2 mariadb-server mariadb-client certbot bind9 bind9-utils postfix \
-  dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd opendkim opendkim-tools pure-ftpd >/dev/null
+  dovecot-core dovecot-imapd dovecot-pop3d dovecot-lmtpd dovecot-sieve opendkim opendkim-tools pure-ftpd rspamd redis-server >/dev/null
 ok "Services installed"
 
 # -----------------------------------------------------------------------------
@@ -327,7 +327,7 @@ postconf -e "myhostname = $HOST" "myorigin = \$myhostname" "mydestination = loca
   "smtp_tls_security_level = may" "smtpd_tls_auth_only = yes" "smtpd_sasl_type = dovecot" "smtpd_sasl_path = private/auth" \
   "smtpd_relay_restrictions = permit_mynetworks permit_sasl_authenticated defer_unauth_destination" \
   "smtpd_recipient_restrictions = permit_mynetworks, permit_sasl_authenticated, reject_unauth_destination" \
-  "milter_default_action = accept" "milter_protocol = 6" "smtpd_milters = inet:127.0.0.1:8891" "non_smtpd_milters = \$smtpd_milters" \
+  "milter_default_action = accept" "milter_protocol = 6" "smtpd_milters = inet:127.0.0.1:11332, inet:127.0.0.1:8891" "non_smtpd_milters = inet:127.0.0.1:8891" \
   "message_size_limit = 52428800" "mailbox_size_limit = 0"
 for s in submission smtps; do
   postconf -M "$s/inet=$s inet n - y - - smtpd"
@@ -378,11 +378,52 @@ mail_plugins = \$mail_plugins quota
 protocol imap {
   mail_plugins = \$mail_plugins imap_quota
 }
+protocol lmtp {
+  mail_plugins = \$mail_plugins sieve
+}
 plugin {
   quota = maildir:User quota
   quota_exceeded_message = Mailbox is full
+  # Per-mailbox filters/autoresponders are written by MonoPanel; spam is filed into Junk first
+  sieve = file:~/sieve;active=~/.dovecot.sieve
+  sieve_before = /etc/dovecot/monopanel/spam.sieve
+  sieve_vacation_min_period = 1h
+  sieve_extensions = +vacation-seconds
+  sieve_vacation_send_from_recipient = yes
 }
 EOF
+cat > /etc/dovecot/monopanel/spam.sieve <<'EOF'
+# Managed by MonoPanel — messages marked as spam (Spam Filters) are filed into Junk
+require ["fileinto", "mailbox"];
+if header :is "X-Spam" "Yes" {
+  fileinto :create "Junk";
+  stop;
+}
+EOF
+sievec /etc/dovecot/monopanel/spam.sieve 2>/dev/null || true
+
+# Rspamd spam filter (milter on 127.0.0.1:11332); per-account policies are written by MonoPanel
+mkdir -p /etc/rspamd/local.d
+cat > /etc/rspamd/local.d/worker-proxy.inc <<'EOF'
+# Managed by MonoPanel
+milter = yes;
+timeout = 120s;
+upstream "local" { default = yes; self_scan = yes; }
+bind_socket = "127.0.0.1:11332";
+EOF
+cat > /etc/rspamd/local.d/actions.conf <<'EOF'
+# Managed by MonoPanel (per-account thresholds live in settings.conf)
+reject = 15;
+add_header = 6;
+greylist = null;
+subject = "***SPAM*** %s";
+EOF
+echo 'servers = "127.0.0.1";' > /etc/rspamd/local.d/redis.conf
+echo 'autolearn = true;' > /etc/rspamd/local.d/classifier-bayes.conf
+echo 'enabled = false;' > /etc/rspamd/local.d/dkim_signing.conf
+printf 'use = ["x-spamd-bar", "x-spam-level", "authentication-results"];\nextended_spam_headers = true;\n' > /etc/rspamd/local.d/milter_headers.conf
+[ -f /etc/rspamd/local.d/settings.conf ] || echo '# Managed by MonoPanel' > /etc/rspamd/local.d/settings.conf
+for s in redis-server rspamd; do svc enable $s; svc restart $s; done
 
 mkdir -p $ETC/dkim/keys; chown opendkim:opendkim $ETC/dkim/keys; chmod 750 $ETC/dkim/keys
 for f in KeyTable SigningTable; do [ -f $ETC/dkim/$f ] || : > $ETC/dkim/$f; done
@@ -410,9 +451,14 @@ if [ -f /etc/default/opendkim ]; then
 fi
 [ -d /run/systemd/system ] && systemctl daemon-reload
 for s in opendkim dovecot postfix; do svc enable $s; svc restart $s; done
-ok "Mail server"
+ok "Mail server (Rspamd spam filtering, Sieve filters and autoresponders)"
 
 # -----------------------------------------------------------------------------
+# Jailed shells (bubblewrap; setuid so it works without unprivileged user namespaces)
+[ -x /usr/bin/bwrap ] && chmod u+s /usr/bin/bwrap
+grep -qx /usr/sbin/nologin /etc/shells || echo /usr/sbin/nologin >> /etc/shells
+grep -qx /usr/local/bin/mp-jailshell /etc/shells || echo /usr/local/bin/mp-jailshell >> /etc/shells
+
 step "Configuring DNS (BIND)"
 touch /etc/bind/monopanel/zones.conf; chown -R root:bind /etc/bind/monopanel; chmod -R g+rX /etc/bind/monopanel
 cat > /etc/bind/named.conf.options <<EOF

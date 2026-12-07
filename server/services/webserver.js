@@ -152,6 +152,15 @@ function siteBody(d, user, privacy, redirects) {
   const upstream = upstreamFor(d);
   const isPhp = (d.type === 'php' || d.type === 'laravel') && !d.htaccess;
   if (d.doc_root && d.type !== 'proxy' && d.type !== 'vps') L.push(`    root ${d.doc_root};`);
+  const hl = JSON.parse(user.hotlink || '{}');
+  if (hl.enabled && !upstream) {
+    // Each domain plus its subdomains; skip names already covered by a wildcard (nginx rejects overlaps)
+    const all = [...new Set([...db.prepare('SELECT domain FROM domains WHERE user_id = ?').all(user.id).map((x) => x.domain), ...(hl.extra || []).map((x) => x.replace(/^\*\./, ''))])];
+    const roots = all.filter((x) => !all.some((y) => y !== x && x.endsWith('.' + y)));
+    const names = roots.flatMap((x) => [x, `*.${x}`]);
+    const exts = String(hl.exts || 'jpg,jpeg,gif,png,bmp,webp').split(',').map((e) => e.trim().toLowerCase()).filter((e) => /^[a-z0-9]{1,8}$/.test(e));
+    L.push(`    location ~* \\.(${exts.join('|')})$ {\n        valid_referers ${hl.allowEmpty === false ? '' : 'none '}blocked ${names.join(' ')};\n        if ($invalid_referer) { return 403; }\n        try_files $uri =404;\n        expires 7d;\n        access_log off;\n    }`);
+  }
   if (upstream) {
     L.push(`    location / {\n${proxyBlock(upstream, d)}\n    }`);
     L.push(`    location @mp_upstream {\n${proxyBlock(upstream, d)}\n    }`);
@@ -166,12 +175,24 @@ function siteBody(d, user, privacy, redirects) {
     L.push('    location / {\n        try_files $uri $uri/ =404;\n    }');
     L.push('    location ~ /\\.(?!well-known) { deny all; }');
   }
-  for (const p of privacy) {
-    const loc = p.path.endsWith('/') ? p.path : p.path + '/';
+  // Per-folder rules: Directory Privacy (auth) and Indexes (listing) merged per path.
+  const paths = new Map();
+  for (const p of privacy) paths.set(p.path.replace(/\/?$/, '/'), { privacy: p });
+  for (const x of db.prepare('SELECT * FROM dir_indexes WHERE domain_id = ?').all(d.id)) {
+    const k = x.path.replace(/\/?$/, '/'); paths.set(k, { ...(paths.get(k) || {}), index: true });
+  }
+  for (const [loc, o] of paths) {
     const inner = upstream ? proxyBlock(upstream, d)
       : isPhp ? `        try_files $uri $uri/ /index.php?$query_string;\n    ${phpLocation(u, d.php_version).replace(/\n/g, '\n    ')}`
         : '        try_files $uri $uri/ =404;';
-    L.push(`    location ^~ ${loc} {\n        auth_basic "${(p.label || 'Restricted').replace(/["\\]/g, '')}";\n        auth_basic_user_file ${htpasswdFile(p.id)};\n${inner}\n    }`);
+    const auth = o.privacy ? `        auth_basic "${(o.privacy.label || 'Restricted').replace(/["\\]/g, '')}";\n        auth_basic_user_file ${htpasswdFile(o.privacy.id)};\n` : '';
+    const idx = o.index && !upstream ? '        autoindex on;\n        autoindex_localtime on;\n' : '';
+    L.push(`    location ^~ ${loc} {\n${auth}${idx}${inner}\n    }`);
+  }
+  // Custom error pages (files <code>.html in the document root)
+  if (!upstream) {
+    const ep = JSON.parse(d.error_pages || '{}');
+    for (const code of Object.keys(ep).filter((c) => ep[c])) L.push(`    error_page ${code} /${code}.html;`);
   }
   return L.join('\n');
 }
@@ -214,6 +235,24 @@ ${body}
   return out.join('\n\n').replace(/\n{3,}/g, '\n\n') + '\n';
 }
 
+function apacheExtras(d, user, root) {
+  const out = [];
+  for (const x of db.prepare('SELECT * FROM dir_indexes WHERE domain_id = ?').all(d.id)) out.push(`    <Directory ${root}${x.path.replace(/\/$/, '')}>\n        Options +Indexes\n    </Directory>`);
+  const ep = JSON.parse(d.error_pages || '{}');
+  for (const code of Object.keys(ep).filter((c) => ep[c])) out.push(`    ErrorDocument ${code} /${code}.html`);
+  const hl = JSON.parse(user.hotlink || '{}');
+  if (hl.enabled) {
+    const doms = db.prepare('SELECT domain FROM domains WHERE user_id = ?').all(user.id).map((x) => x.domain.replace(/\./g, '\\.'));
+    const extra = (hl.extra || []).map((x) => x.replace(/^\*\./, '').replace(/\./g, '\\.'));
+    const exts = String(hl.exts || 'jpg,jpeg,gif,png,bmp,webp').split(',').map((e) => e.trim().toLowerCase()).filter((e) => /^[a-z0-9]{1,8}$/.test(e));
+    out.push('    RewriteEngine On');
+    if (hl.allowEmpty !== false) out.push('    RewriteCond %{HTTP_REFERER} !^$');
+    out.push(`    RewriteCond %{HTTP_REFERER} !^https?://([^/]+\\.)?(${[...doms, ...extra].join('|')})(/|:|$) [NC]`);
+    out.push(`    RewriteRule \\.(${exts.join('|')})$ - [F,NC]`);
+  }
+  return out.length ? out.join('\n') + '\n' : '';
+}
+
 function apacheConfig(d, user) {
   const names = serverNames(d);
   const root = d.doc_root;
@@ -230,7 +269,7 @@ ${names.length > 1 ? `    ServerAlias ${names.slice(1).join(' ')}\n` : ''}    Do
         SetHandler "proxy:unix:${sock(user.linux_user, d.php_version)}|fcgi://localhost"
     </FilesMatch>
     DirectoryIndex index.php index.html index.htm
-    SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
+${apacheExtras(d, user, root)}    SetEnvIf X-Forwarded-Proto "^https$" HTTPS=on
     ErrorLog ${config.nginxLogDir}/${d.domain}.apache-error.log
     CustomLog /dev/null common
 </VirtualHost>

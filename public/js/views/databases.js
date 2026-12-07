@@ -1,10 +1,11 @@
+import { openPma } from '../app.js';
 import { GET, POST, PUT, DEL, U, esc, icon, $, $$, pageHead, table, onActions, formModal, confirmBox, toast, fmtBytes, modal, fieldHtml, bindForm, formValues, genPassword, copyText } from '../core.js';
 
 export async function databases(el) {
   const d = await GET(U('/databases'));
   const p = d.prefix;
   el.innerHTML = pageHead({ title: 'MySQL® Databases', icon: 'database', color: '#f2994a', intro: 'Create databases and users, then give users privileges on databases. Connect from your apps with host <b class="mono">localhost</b>.',
-    actions: `<a class="btn light" href="/phpmyadmin/" target="_blank" rel="noopener">${icon('table-2', 'sm')} phpMyAdmin</a><a class="btn light" href="#/db-wizard">${icon('wand-sparkles', 'sm')} Database Wizard</a>` })
+    actions: `<button class="btn light" data-act="pma">${icon('table-2', 'sm')} phpMyAdmin</button><a class="btn light" href="#/db-wizard">${icon('wand-sparkles', 'sm')} Database Wizard</a>` })
     + `<div class="grid2">
       <div class="card"><header><h2>Create New Database</h2></header><div class="body"><form class="form" data-newdb>
         ${fieldHtml({ name: 'name', label: 'New Database', prefix: p, required: true })}<div><button class="btn">Create Database</button></div></form></div></div>
@@ -27,6 +28,7 @@ export async function databases(el) {
   $('[data-newuser]', el).onsubmit = async (e) => { e.preventDefault(); try { await POST(U('/dbusers'), formValues(e.target)); toast('User created'); reload(); } catch (err) { toast(err.message, 'error'); } };
   $('[data-grant]', el).onsubmit = (e) => { e.preventDefault(); const v = formValues(e.target); privilegesDialog(d, v.user, v.db, reload); };
   onActions(el, {
+    pma: () => openPma(),
     dropdb: async ({ name }) => { if (await confirmBox(`Permanently delete database <b>${esc(name)}</b> and all its data?`, { danger: true, ok: 'Delete Database', typeToConfirm: name })) { await DEL(U(`/databases/${name}`)); toast('Database deleted'); reload(); } },
     dropuser: async ({ name }) => { if (await confirmBox(`Delete database user <b>${esc(name)}</b>?`, { danger: true, ok: 'Delete User' })) { await DEL(U(`/dbusers/${name}`)); reload(); } },
     revoke: async ({ user, db }) => { if (await confirmBox(`Revoke ${esc(user)}’s privileges on ${esc(db)}?`, { ok: 'Revoke' })) { await POST(U('/dbgrants/revoke'), { user, db }); reload(); } },

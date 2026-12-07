@@ -6,7 +6,7 @@ export async function ssh(el) {
   el.innerHTML = pageHead({ title: 'SSH Access', icon: 'key-round', color: '#2d9cdb', intro: 'Log in to your account over SSH/SFTP with a key. SFTP works with FileZilla, WinSCP or Cyberduck.',
     actions: `<button class="btn" data-act="add">${icon('plus', 'sm')} Import Key</button>` })
     + `<div class="card"><div class="body"><dl class="kv"><dt>Host</dt><dd class="mono">${esc(d.host)}</dd><dt>Port</dt><dd class="mono">22</dd><dt>Username</dt><dd class="mono">${esc(d.user)}</dd>
-      <dt>Shell access</dt><dd>${d.shell ? '<span class="badge ok">Enabled</span>' : '<span class="badge">Not included in your package — SFTP only via your host</span>'}</dd>
+      <dt>Shell access</dt><dd>${d.shellMode == 2 ? '<span class="badge ok">Full shell</span>' : d.shellMode == 1 ? '<span class="badge ok">Jailed shell</span> <span class="small muted">you see only your own files</span>' : '<span class="badge">Not included in your package</span>'}</dd>
       <dt>Example</dt><dd class="mono">ssh ${esc(d.user)}@${esc(d.host)}</dd></dl></div></div>
     <div class="card"><header><h2>Authorized Public Keys</h2></header><div class="body flush">${table({ columns: [{ label: 'Name', key: 'name' }, { label: 'Key', render: (k) => `<span class="mono small">${esc(k.preview)}…</span>` },
       { label: '', cls: 'actions', render: (k) => `<button class="btn xs link danger" data-act="del" data-id="${k.id}">Delete</button>` }], rows: d.keys, empty: 'No keys yet.' })}</div></div>`;

@@ -21,6 +21,7 @@ const DEFAULTS = {
   ns2: '',
   dns_enabled: '1',
   mail_enabled: '1',
+  spam_enabled: '1',
   autossl: '1',
   default_php: '',
   backup_schedule: 'daily',

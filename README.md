@@ -50,21 +50,22 @@ The installer sets up Nginx, Apache (for `.htaccess` sites), PHP-FPM (8.1–8.3 
 ## What's inside
 
 **MonoPanel: the account panel (cPanel-style)**
-- **Files:** File Manager (tree, full toolbar, drag-and-drop/folder upload, code editor, permissions, zip/tar, trash and restore, search), Disk Usage, FTP Accounts, Backups (full: files, DBs, mail, DNS, settings; restore whole or in parts), Git deploy with webhooks and deploy keys.
-- **Databases:** MySQL databases, users, privileges, Database Wizard, phpMyAdmin, Remote MySQL.
+- **Files:** File Manager in the cPanel layout (tree, full toolbar, drag-and-drop/folder upload, code editor, visual HTML Editor, permissions, zip/tar, trash and restore, search), Disk Usage, FTP Accounts, Backups (full: files, DBs, mail, DNS, settings; restore whole or in parts), Git deploy with webhooks and deploy keys.
+- **Databases:** MySQL databases, users, privileges, Database Wizard, phpMyAdmin with one-click sign-in (temporary MySQL user scoped to the account's databases), Remote MySQL.
 - **Domains:** addon domains, subdomains, aliases (parked) and path redirects. A site can be PHP, Laravel, static, Node.js, Python, a reverse proxy, a redirect, or **point to a VPS**.
-- **Email:** accounts with quotas, forwarders, catch-all, email routing (local/remote), deliverability checks (SPF/DKIM/DMARC/PTR with one-click repair), Webmail.
-- **Metrics:** visitors, errors (Nginx + PHP), bandwidth per domain, resource usage and processes.
-- **Security:** AutoSSL (Let's Encrypt) and custom certificates, SSH keys, IP Blocker, Directory Privacy, 2FA (TOTP).
+- **Email:** accounts with quotas, forwarders, catch-all, email routing (local/remote), autoresponders, email filters (Sieve), **Spam Filters** (Rspamd: threshold, Junk folder or subject tag, auto-delete, whitelist/blacklist), Track Delivery, deliverability checks (SPF/DKIM/DMARC/PTR with one-click repair), Webmail.
+- **Metrics:** visitors, errors (Nginx + PHP), bandwidth per domain, raw access log downloads, resource usage and processes.
+- **Security:** AutoSSL (Let's Encrypt) and custom certificates, SSH keys, IP Blocker, Directory Privacy, Hotlink Protection, 2FA (TOTP).
 - **Software:** MultiPHP Manager, MultiPHP INI Editor (`.user.ini`), Node.js and Python apps (systemd-managed, auto-restart), Laravel Manager (artisan, queue worker, scheduler, `.env`), WordPress installer.
-- **Advanced:** web Terminal (if the package allows shell), Cron Jobs, Jobs & Logs.
+- **Advanced:** web Terminal, Cron Jobs, Indexes (directory listing), custom Error Pages, Process Manager, Jobs & Logs.
 - **VPS Manager:**
   - Incus system containers with their own root, CPU/RAM/disk limits and an SSH port.
   - Templates: Clean, LEMP, Node.js, Docker, or a full **MonoPanel inside** the VPS.
   - Web console, VPS file manager, port forwards, domains routed into the VPS with free SSL, snapshots, resize and rebuild.
 
 **MonoPanel Admin (WHM-style)**
-- Live server dashboard; accounts (create, modify, suspend, unsuspend, terminate, log in as); packages.
+- Live server dashboard; accounts (create, modify, suspend, unsuspend, terminate, log in as); packages (limits + shell mode: none / jailed / full).
+- **Resellers:** reseller logins with their own WHM-style portal. They create and manage only their own accounts, up to a set number, using the packages you allow.
 - **cPanel Transfer Tool:** connect to WHM/cPanel with an API token, or upload/URL/server-path a backup. It imports domains, files, DBs with their users and passwords, mailboxes with their passwords, forwarders, cron, DNS (old IP swapped for the new one), SSL, DKIM keys and FTP accounts. Imported sites get `.htaccess` support turned on.
 - Service Manager, UFW firewall, root terminal, server file manager, DNS zones, backups and schedule, activity log, administrators, branding (name, logo, colour).
 - **API tokens + WHM-compatible API** (`/json-api/createacct`, `suspendacct`, `unsuspendacct`, `removeacct`, `changepackage`, `passwd`, `listaccts`, `accountsummary`, `listpkgs`) with `Authorization: whm admin:TOKEN`. Plug in your Paystack billing.
@@ -134,5 +135,5 @@ MP_DRY_RUN=1 MP_DATA_DIR=./data node server/cli.js create-admin admin 'devpasswo
 - **Nginx is the front web server.** Sites with `.htaccess` support enabled (the default for cPanel imports) are passed to Apache on `127.0.0.1:8081`. `php_value` lines in `.htaccess` (mod_php only) must move to the MultiPHP INI Editor. The importer flags them.
 - **Disk quotas** are measured every 30 minutes and enforced on uploads and new resources. Filesystem-level quotas are not used.
 - **VPS servers are system containers** (Incus). Each is a full Ubuntu/Debian system with its own root and systemd, sharing the host kernel. They can't run Windows or custom kernels. Docker and MonoPanel-inside templates enable nesting.
-- The account terminal is a normal shell (not jailed). Only give shell access in packages for trusted customers.
-- Spam filtering (Rspamd/SpamAssassin) and autoresponders are not included yet.
+- **Shell access per package:** *None*, *Jailed* (bubblewrap sandbox — the account sees only its own home, its own processes and a read-only system; used for the web terminal, SSH/SFTP and cron), or *Full* (normal shell, trusted customers only).
+- **Spam filtering** uses Rspamd as a Postfix milter. Spam is tagged per account policy and filed into the mailbox's *Junk* folder by a global Sieve script. The GTUBE test string is always rejected by Rspamd by design.

@@ -6,6 +6,7 @@ const config = require('./config');
 const db = require('./db');
 const { sessionFromHeaders, audit } = require('./lib/auth');
 const accounts = require('./services/accounts');
+const jail = require('./lib/jail');
 
 let pty = null;
 try { pty = require('node-pty'); } catch (_) { /* optional in dev */ }
@@ -20,9 +21,14 @@ function resolveTarget(user, url) {
     return { file: config.incus, args: ['exec', s.name, '--env', 'TERM=xterm-256color', '--', 'su', '-l'], label: `vps:${s.name}`, cwd: '/' };
   }
   if (user.role === 'admin') return { file: '/bin/bash', args: ['-l'], label: 'root', cwd: '/root', env: { HOME: '/root', USER: 'root' } };
-  if (!accounts.getPackage(user).shell) throw new Error('Terminal access is not included in your hosting package');
+  const mode = accounts.getPackage(user).shell;
+  if (!mode) throw new Error('Terminal access is not included in your hosting package');
   if (user.status !== 'active') throw new Error('Account suspended');
-  return { file: 'runuser', args: ['-l', user.linux_user, '-s', '/bin/bash'], label: user.linux_user, cwd: accounts.home(user.linux_user) };
+  const home = accounts.home(user.linux_user);
+  if (+mode === 1 && jail.available()) {
+    return { file: 'runuser', args: ['-u', user.linux_user, '--', jail.JAIL], label: `${user.linux_user} (jailed)`, cwd: home, env: { HOME: home, USER: user.linux_user, LOGNAME: user.linux_user } };
+  }
+  return { file: 'runuser', args: ['-l', user.linux_user, '-s', '/bin/bash'], label: user.linux_user, cwd: home };
 }
 
 function attach(server) {

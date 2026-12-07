@@ -47,6 +47,7 @@ app.use('/api', require('./routes/auth'));
 app.use('/api/u', require('./routes/account'));
 app.use('/api/vps', require('./routes/vps'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/reseller', require('./routes/reseller'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 // ---- Static UI ----
@@ -81,10 +82,14 @@ every(30 * 60 * 1000, () => require('./services/accounts').refreshUsage(), 60000
 every(12 * 3600 * 1000, () => require('./services/ssl').sweep(), 5 * 60000);
 every(5 * 60 * 1000, () => require('./services/backups').scheduledTick(), 60000);
 every(6 * 3600 * 1000, () => require('./services/updater').autoTick(), 30 * 60000);
+every(5 * 60 * 1000, () => require('./services/mailextras').autoresponderTick(), 20000);
+every(10 * 60 * 1000, () => require('./services/pma').cleanup(), 90000);
 every(24 * 3600 * 1000, () => { jobs.prune(30); db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()); db.prepare(`DELETE FROM audit WHERE created_at < datetime('now','-180 days')`).run(); }, 120000);
 
 (async () => {
   try { await require('./services/webserver').ensureGlobal(); } catch (e) { console.error('nginx global config:', e.message); }
+  try { require('./lib/jail').ensure(); } catch (e) { console.error('jail:', e.message); }
+  require('./services/pma').ensure().catch((e) => console.error('phpMyAdmin SSO:', e.message));
   server.listen(config.port, config.host, () => {
     console.log(`MonoPanel ${config.version} listening on http://${config.host}:${config.port}${DRY ? ' (DRY-RUN: system commands are logged, not executed)' : ''}`);
     if (!db.prepare(`SELECT 1 FROM users WHERE role = 'admin'`).get()) console.log('No admin user yet. Create one with: npm run admin -- create-admin <username> <password>');

@@ -1,6 +1,6 @@
 // MonoPanel Admin (WHM-style) views.
-import { state, GET, POST, PUT, DEL, A, esc, icon, $, $$, pageHead, table, onActions, formModal, confirmBox, toast, watchJob, fmtBytes, fmtDate, fmtDuration, fmtMB, fmtUsed, usageBar, sparkline, fieldHtml, bindForm, formValues, copyText, modal } from '../core.js';
-import { ADMIN_NAV } from '../app.js';
+import { state, GET, POST, PUT, DEL, A, B, esc, icon, $, $$, pageHead, table, onActions, formModal, confirmBox, toast, watchJob, fmtBytes, fmtDate, fmtDuration, fmtMB, fmtUsed, usageBar, sparkline, fieldHtml, bindForm, formValues, copyText, modal } from '../core.js';
+import { ADMIN_NAV, RESELLER_NAV } from '../app.js';
 
 const CAT_COLORS = ['#1463d6', '#27ae60', '#334e8c', '#16a085', '#d64545', '#f2994a', '#4f5d75'];
 
@@ -47,7 +47,8 @@ export async function services(el) {
 }
 
 export async function accounts(el, { q = '' }) {
-  const rows = await GET(A('/accounts'));
+  const isAdmin = state.me.user.role === 'admin';
+  const rows = await GET(B('/accounts'));
   el.innerHTML = pageHead({ title: 'List Accounts', icon: 'users', intro: `${rows.length} hosting account(s).`, actions: `<a class="btn" href="#/accounts/new">${icon('user-plus', 'sm')} Create a New Account</a>` })
     + `<div class="card"><header><input class="input" placeholder="Search by user, domain or email" data-q value="${esc(q)}" style="max-width:340px"></header><div class="body flush" data-t></div></div>`;
   const draw = () => {
@@ -55,18 +56,18 @@ export async function accounts(el, { q = '' }) {
     const list = rows.filter((u) => !f || `${u.username} ${u.domain || ''} ${u.email || ''}`.toLowerCase().includes(f));
     $('[data-t]', el).innerHTML = table({ columns: [
       { label: 'Domain', render: (u) => `<a href="#/accounts/${u.id}"><b>${esc(u.domain || '—')}</b></a>` }, { label: 'User', render: (u) => `<span class="mono">${esc(u.username)}</span>` },
-      { label: 'Package', render: (u) => esc(u.package || '—') }, { label: 'Disk', render: (u) => `<div style="width:130px" class="small">${fmtUsed(u.disk_used_mb)} / ${fmtMB(u.diskMax)}${usageBar(u.disk_used_mb, u.diskMax)}</div>` },
+      { label: 'Package', render: (u) => esc(u.package || '—') }, ...(isAdmin ? [{ label: 'Owner', render: (u) => esc(u.owner || 'root') }] : []), { label: 'Disk', render: (u) => `<div style="width:130px" class="small">${fmtUsed(u.disk_used_mb)} / ${fmtMB(u.diskMax)}${usageBar(u.disk_used_mb, u.diskMax)}</div>` },
       { label: 'Status', render: (u) => (u.status === 'suspended' ? `<span class="badge danger" title="${esc(u.suspend_reason || '')}">Suspended</span>` : '<span class="badge ok">Active</span>') },
       { label: 'Created', render: (u) => `<span class="small">${fmtDate(u.created_at)}</span>` },
       { label: '', cls: 'actions', render: (u) => `<button class="btn xs" data-act="login" data-id="${u.id}" title="Open this account's panel">${icon('log-in', 'sm')} Log in</button> <a class="btn xs light" href="#/accounts/${u.id}">Modify</a>` }], rows: list, empty: 'No accounts.' });
   };
   draw();
   $('[data-q]', el).oninput = draw;
-  onActions(el, { login: async ({ id }) => { await POST(A(`/accounts/${id}/login`)); location.hash = '#/'; location.reload(); } });
+  onActions(el, { login: async ({ id }) => { await POST(B(`/accounts/${id}/login`)); location.hash = '#/'; location.reload(); } });
 }
 
 export async function createAccount(el) {
-  const [pkgs, php] = await Promise.all([GET(A('/packages')), GET(A('/php'))]);
+  const [pkgs, php] = await Promise.all([GET(B('/packages')), GET(B('/php'))]);
   el.innerHTML = pageHead({ title: 'Create a New Account', icon: 'user-plus', crumbs: '<a href="#/accounts">Accounts</a> /', intro: 'Creates the Linux user, home folder, PHP pool, DNS zone, mail domain and web server config. Free SSL is issued as soon as the domain points here.' })
     + `<div class="card"><div class="body"><form class="form cols" style="max-width:900px">
       ${fieldHtml({ name: 'domain', label: 'Domain', required: true, placeholder: 'example.com' })}
@@ -81,13 +82,14 @@ export async function createAccount(el) {
   f.username.addEventListener('input', () => (f.username.dataset.touched = '1'));
   f.onsubmit = async (e) => {
     e.preventDefault(); const b = $('button', f); b.disabled = true; b.innerHTML = '<span class="spin"></span> Creating account…';
-    try { const u = await POST(A('/accounts'), formValues(f)); toast(`Account ${u.username} created`); location.hash = `#/accounts/${u.id}`; }
+    try { const u = await POST(B('/accounts'), formValues(f)); toast(`Account ${u.username} created`); location.hash = `#/accounts/${u.id}`; }
     catch (err) { toast(err.message, 'error'); b.disabled = false; b.innerHTML = `${icon('user-plus', 'sm')} Create`; }
   };
 }
 
 export async function account(el, { id }) {
-  const [u, pkgs] = await Promise.all([GET(A(`/accounts/${id}`)), GET(A('/packages'))]);
+  const isAdmin = state.me.user.role === 'admin';
+  const [u, pkgs, resellers] = await Promise.all([GET(B(`/accounts/${id}`)), GET(B('/packages')), isAdmin ? GET(A('/resellers')) : Promise.resolve([])]);
   const s = u.summary;
   el.innerHTML = pageHead({ title: u.username, icon: 'user', crumbs: '<a href="#/accounts">Accounts</a> /',
     actions: `<button class="btn" data-act="login">${icon('log-in', 'sm')} Log in to panel</button>${u.status === 'suspended' ? `<button class="btn ok" data-act="unsuspend">Unsuspend</button>` : `<button class="btn light" data-act="suspend">${icon('pause', 'sm')} Suspend</button>`}<button class="btn light" data-act="backup">${icon('database-backup', 'sm')} Backup</button><button class="btn danger" data-act="terminate">${icon('trash-2', 'sm')} Terminate</button>` })
@@ -97,6 +99,7 @@ export async function account(el, { id }) {
       ${fieldHtml({ name: 'packageId', label: 'Package', type: 'select', options: pkgs.map((p) => ({ value: p.id, label: p.name })), value: u.package_id })}
       ${fieldHtml({ name: 'password', label: 'New password (leave empty to keep)', type: 'password' })}
       ${u.totp_enabled ? fieldHtml({ name: 'disable2fa', label: 'Reset two-factor authentication', type: 'checkbox' }) : ''}
+      ${isAdmin ? fieldHtml({ name: 'ownerId', label: 'Owner', type: 'select', options: [{ value: '', label: 'root (no reseller)' }, ...resellers.map((r) => ({ value: r.id, label: `Reseller: ${r.username}` }))], value: u.owner_id || '' }) : ''}
       <div><button class="btn">Save</button></div></form></div></div>
       <div class="card"><header><h2>Usage</h2><span class="badge">${esc(s.package)}</span></header><div class="body flush">
         ${[['Disk', s.disk, true], ['Bandwidth', s.bandwidth, true], ['Domains', s.domains], ['Databases', s.dbs], ['Email accounts', s.emails], ['FTP accounts', s.ftp], ['VPS', s.vps]]
@@ -104,17 +107,17 @@ export async function account(el, { id }) {
     <div class="card"><header><h2>Domains</h2></header><div class="body flush">${table({ columns: [{ label: 'Domain', render: (d) => `<b>${esc(d.domain)}</b>` }, { label: 'Kind', key: 'kind' }, { label: 'Type', key: 'type' }, { label: 'SSL', render: (d) => (d.ssl ? '<span class="badge ok">Yes</span>' : '<span class="badge warn">No</span>') }], rows: u.domains })}</div></div>
     <div class="card"><div class="body small muted">Linux user <span class="mono">${esc(u.linux_user)}</span> (uid ${u.uid}) · created ${fmtDate(u.created_at)} · last login ${fmtDate(u.last_login_at)} from ${esc(u.last_login_ip || '—')}</div></div>`;
   const f = $('form', el); bindForm(f);
-  f.onsubmit = async (e) => { e.preventDefault(); try { await PUT(A(`/accounts/${id}`), formValues(f)); toast('Account updated'); account(el, { id }); } catch (err) { toast(err.message, 'error'); } };
+  f.onsubmit = async (e) => { e.preventDefault(); try { await PUT(B(`/accounts/${id}`), formValues(f)); toast('Account updated'); account(el, { id }); } catch (err) { toast(err.message, 'error'); } };
   onActions(el, {
-    login: async () => { await POST(A(`/accounts/${id}/login`)); location.hash = '#/'; location.reload(); },
+    login: async () => { await POST(B(`/accounts/${id}/login`)); location.hash = '#/'; location.reload(); },
     suspend: () => formModal({ title: `Suspend ${u.username}`, fields: [{ name: 'reason', label: 'Reason (shown to the user)', placeholder: 'Unpaid invoice' }], submit: 'Suspend', danger: true,
-      onSubmit: async (v) => { await POST(A(`/accounts/${id}/suspend`), v); toast('Suspended'); account(el, { id }); } }),
-    unsuspend: async () => { await POST(A(`/accounts/${id}/unsuspend`)); toast('Unsuspended'); account(el, { id }); },
-    backup: async () => { const r = await POST(A(`/backups/account/${id}`)); watchJob(r.jobId, { title: `Backup ${u.username}` }); },
+      onSubmit: async (v) => { await POST(B(`/accounts/${id}/suspend`), v); toast('Suspended'); account(el, { id }); } }),
+    unsuspend: async () => { await POST(B(`/accounts/${id}/unsuspend`)); toast('Unsuspended'); account(el, { id }); },
+    backup: async () => { const r = await POST(B(`/backups/account/${id}`)); watchJob(r.jobId, { title: `Backup ${u.username}` }); },
     terminate: async () => {
       const ok = await confirmBox(`Permanently delete <b>${esc(u.username)}</b>: all files, databases, email, DNS zones and VPS servers. This cannot be undone.`, { danger: true, ok: 'Terminate Account', typeToConfirm: u.username });
       if (!ok) return;
-      const r = await DEL(A(`/accounts/${id}`), { confirm: u.username });
+      const r = await DEL(B(`/accounts/${id}`), { confirm: u.username });
       watchJob(r.jobId, { title: `Terminating ${u.username}`, onDone: () => (location.hash = '#/accounts') });
     },
   });
@@ -127,9 +130,10 @@ export async function packages(el) {
   el.innerHTML = pageHead({ title: 'Packages', icon: 'package', intro: 'Hosting plans you assign to accounts. 0 means unlimited (except VPS count, where 0 means no VPS).', actions: `<button class="btn" data-act="add">${icon('plus', 'sm')} Add a Package</button>` })
     + `<div class="card"><div class="body flush">${table({ columns: [{ label: 'Package', render: (p) => `<b>${esc(p.name)}</b>` },
       { label: 'Disk', render: (p) => fmtMB(p.disk_mb) }, { label: 'Bandwidth', render: (p) => fmtMB(p.bandwidth_mb) }, { label: 'Domains', render: (p) => p.max_domains || '∞' }, { label: 'DBs', render: (p) => p.max_dbs || '∞' },
-      { label: 'Email', render: (p) => p.max_emails || '∞' }, { label: 'VPS', render: (p) => (p.max_vps ? `${p.max_vps} × ${p.vps_cpu}CPU/${p.vps_ram_mb}MB/${p.vps_disk_gb}GB` : '—') }, { label: 'Shell', render: (p) => (p.shell ? 'Yes' : 'No') },
+      { label: 'Email', render: (p) => p.max_emails || '∞' }, { label: 'VPS', render: (p) => (p.max_vps ? `${p.max_vps} × ${p.vps_cpu}CPU/${p.vps_ram_mb}MB/${p.vps_disk_gb}GB` : '—') }, { label: 'Shell', render: (p) => ['No', 'Jailed', 'Full'][p.shell] || 'No' }, { label: 'Resellers', render: (p) => (p.reseller_ok ? 'Yes' : 'No') },
       { label: 'Accounts', key: 'accounts' }, { label: '', cls: 'actions', render: (p) => `<button class="btn xs light" data-act="edit" data-id="${p.id}">Edit</button> <button class="btn xs link danger" data-act="del" data-id="${p.id}">Delete</button>` }], rows })}</div></div>`;
-  const form = (p = {}) => [{ name: 'name', label: 'Package name', value: p.name || '', required: true }, ...PKG_FIELDS.map(([k, l]) => ({ name: k, label: l, type: 'number', value: p[k] ?? 0 })), { name: 'shell', label: 'Allow terminal / SSH shell access', type: 'checkbox', value: p.shell }];
+  const form = (p = {}) => [{ name: 'name', label: 'Package name', value: p.name || '', required: true }, ...PKG_FIELDS.map(([k, l]) => ({ name: k, label: l, type: 'number', value: p[k] ?? 0 })), { name: 'shell', label: 'Shell / terminal access', type: 'select', options: [{ value: 0, label: 'None' }, { value: 1, label: 'Jailed shell (sees only its own files)' }, { value: 2, label: 'Full shell (trusted customers only)' }], value: p.shell ?? 0 },
+    { name: 'reseller_ok', label: 'Resellers may sell this package', type: 'checkbox', value: p.reseller_ok ?? 1 }];
   onActions(el, {
     add: () => formModal({ title: 'Add a Package', cols: true, size: 'lg', fields: form(), submit: 'Add', onSubmit: async (v) => { await POST(A('/packages'), v); toast('Package added'); packages(el); } }),
     edit: ({ id }) => formModal({ title: 'Edit Package', cols: true, size: 'lg', fields: form(rows.find((p) => p.id === +id)), submit: 'Save Changes', onSubmit: async (v) => { await PUT(A(`/packages/${id}`), v); toast('Package saved'); packages(el); } }),
@@ -291,7 +295,7 @@ export async function settings(el) {
       ${fieldHtml({ name: 'ns1', label: 'Nameserver 1', value: s.ns1 })}${fieldHtml({ name: 'ns2', label: 'Nameserver 2', value: s.ns2 })}
       ${fieldHtml({ name: 'acme_email', label: 'Let’s Encrypt email', value: s.acme_email, type: 'email' })}${fieldHtml({ name: 'default_php', label: 'Default PHP version', type: 'select', options: s.php_versions, value: s.default_php || s.php_versions[s.php_versions.length - 1] })}
       ${fieldHtml({ name: 'upload_limit_mb', label: 'Max upload size (MB)', type: 'number', value: s.upload_limit_mb })}
-      <div class="field"><label>Services</label>${fieldHtml({ name: 'autossl', label: 'AutoSSL (free certificates for every domain)', type: 'checkbox', value: s.autossl === '1' })}${fieldHtml({ name: 'dns_enabled', label: 'Authoritative DNS server (BIND)', type: 'checkbox', value: s.dns_enabled === '1' })}${fieldHtml({ name: 'mail_enabled', label: 'Email hosting', type: 'checkbox', value: s.mail_enabled === '1' })}</div>
+      <div class="field"><label>Services</label>${fieldHtml({ name: 'autossl', label: 'AutoSSL (free certificates for every domain)', type: 'checkbox', value: s.autossl === '1' })}${fieldHtml({ name: 'dns_enabled', label: 'Authoritative DNS server (BIND)', type: 'checkbox', value: s.dns_enabled === '1' })}${fieldHtml({ name: 'mail_enabled', label: 'Email hosting', type: 'checkbox', value: s.mail_enabled === '1' })}${fieldHtml({ name: 'spam_enabled', label: 'Spam filtering (Rspamd)', type: 'checkbox', value: s.spam_enabled === '1' })}</div>
       <div class="full"><button class="btn">${icon('save', 'sm')} Save Settings</button> <button type="button" class="btn light" data-act="hostssl">${icon('shield-check', 'sm')} Issue SSL for hostname</button></div></div></form>
     <form class="card" data-relay><header><h2>Outgoing mail relay (smarthost)</h2></header><div class="body form cols">
       <div class="full notice info">${icon('info')} <div>Leave empty to send mail directly from this server. If your provider blocks port 25, relay through Zoho, Brevo, Mailgun, Amazon SES or similar.</div></div>
@@ -331,4 +335,32 @@ export async function updates(el) {
     apply: async () => { if (await confirmBox('Update MonoPanel now? The panel restarts for a few seconds; hosted sites are not affected.', { ok: 'Update' })) { const r = await POST(A('/updates/apply')); watchJob(r.jobId, { title: 'Updating MonoPanel', onDone: (j) => { if (j.status === 'success') setTimeout(() => location.reload(), 5000); } }); } },
     rollback: async () => { if (await confirmBox('Roll back to the previous version?', { ok: 'Roll back', danger: true })) { const r = await POST(A('/updates/rollback')); watchJob(r.jobId, { title: 'Rolling back' }); } },
   });
+}
+
+export async function resellers(el) {
+  const rows = await GET(A('/resellers'));
+  el.innerHTML = pageHead({ title: 'Resellers', icon: 'briefcase', intro: 'Resellers get their own admin login where they create and manage hosting accounts (only their own), using the packages you allow. Assign existing accounts to a reseller from the account’s Modify page.',
+    actions: `<button class="btn" data-act="add">${icon('plus', 'sm')} Add Reseller</button>` })
+    + `<div class="card"><div class="body flush">${table({ columns: [{ label: 'Reseller', render: (r) => `<b>${esc(r.username)}</b><div class="small muted">${esc(r.email || '')}</div>` },
+      { label: 'Accounts', render: (r) => `${r.accounts} / ${r.max_accounts || '∞'}` }, { label: 'Status', render: (r) => (r.status === 'suspended' ? '<span class="badge danger">Suspended</span>' : '<span class="badge ok">Active</span>') },
+      { label: 'Last login', render: (r) => fmtDate(r.last_login_at) },
+      { label: '', cls: 'actions', render: (r) => `<button class="btn xs light" data-act="edit" data-id="${r.id}">Edit</button> <button class="btn xs light" data-act="toggle" data-id="${r.id}" data-s="${r.status}">${r.status === 'suspended' ? 'Unsuspend' : 'Suspend'}</button> <button class="btn xs link danger" data-act="del" data-id="${r.id}">Delete</button>` }], rows, empty: 'No resellers yet.' })}</div></div>
+    <div class="card"><div class="body small muted">Resellers log in at the same address as you (port 2087). Choose which packages they can sell under Packages → “Resellers may sell this package”.</div></div>`;
+  onActions(el, {
+    add: () => formModal({ title: 'Add Reseller', fields: [{ name: 'username', label: 'Username', required: true }, { name: 'email', label: 'Email', type: 'email' }, { name: 'password', label: 'Password (10+ characters)', type: 'password', required: true }, { name: 'maxAccounts', label: 'Max accounts (0 = unlimited)', type: 'number', value: 25 }], submit: 'Create Reseller',
+      onSubmit: async (v) => { await POST(A('/resellers'), v); toast('Reseller created'); resellers(el); } }),
+    edit: ({ id }) => { const r = rows.find((x) => x.id === +id); formModal({ title: `Edit ${r.username}`, fields: [{ name: 'email', label: 'Email', type: 'email', value: r.email || '' }, { name: 'maxAccounts', label: 'Max accounts (0 = unlimited)', type: 'number', value: r.max_accounts }, { name: 'password', label: 'New password (optional)', type: 'password' }], submit: 'Save',
+      onSubmit: async (v) => { await PUT(A(`/resellers/${id}`), v); toast('Saved'); resellers(el); } }); },
+    toggle: async ({ id, s: st }) => { await PUT(A(`/resellers/${id}`), { status: st === 'suspended' ? 'active' : 'suspended' }); resellers(el); },
+    del: async ({ id }) => { if (await confirmBox('Delete this reseller login? Its accounts are kept and move to you.', { danger: true, ok: 'Delete' })) { await DEL(A(`/resellers/${id}`)); resellers(el); } },
+  });
+}
+
+export async function resellerDashboard(el) {
+  const d = await GET('/api/reseller/stats');
+  el.innerHTML = pageHead({ title: 'Reseller Dashboard', icon: 'briefcase', intro: `Logged in as reseller ${esc(state.me.user.username)}.`, actions: `<a class="btn" href="#/accounts/new">${icon('user-plus', 'sm')} Create a New Account</a>` })
+    + `<div class="grid4 mb">${[['Accounts', `${d.accounts}${d.max ? ` / ${d.max}` : ''}`, `${d.suspended} suspended`], ['Domains', d.domains, 'across your accounts'], ['Disk used', fmtUsed(d.disk), 'all accounts'], ['Account slots', d.max ? Math.max(0, d.max - d.accounts) : '∞', 'remaining']]
+      .map(([l, v, sub]) => `<div class="kpi"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${sub}</div></div>`).join('')}</div>
+    <div class="cat-tiles mb">${RESELLER_NAV[0][1].filter(([, , h]) => h !== '#/').map(([l, ic, h], i) => `<a class="cat-tile" href="${h}"><div class="tic" style="background:${CAT_COLORS[i % CAT_COLORS.length]}">${icon(ic)}</div><div><b>${esc(l)}</b></div></a>`).join('')}</div>
+    <div class="card"><header><h2>Recent jobs</h2></header><div class="body flush">${table({ columns: [{ label: 'Task', render: (j) => esc(j.title) }, { label: 'Status', render: (j) => `<span class="badge ${j.status === 'success' ? 'ok' : j.status === 'failed' ? 'danger' : 'warn'}">${esc(j.status)}</span>` }, { label: 'When', render: (j) => fmtDate(j.created_at) }], rows: d.recentJobs, empty: 'No jobs yet.' })}</div></div>`;
 }

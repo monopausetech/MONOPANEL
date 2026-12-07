@@ -60,6 +60,7 @@ async function doSync() {
   writeFile(`${DK}/TrustedHosts`, '127.0.0.1\n::1\nlocalhost\n');
   await service('reload', 'postfix', { allowFail: true });
   await service('restart', 'opendkim', { allowFail: true });
+  await require('./mailextras').spamSync().catch(() => {});
 }
 
 async function ensureDkim(domain) {

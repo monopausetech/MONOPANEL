@@ -46,7 +46,7 @@ r.get('/stats', ar(async (req, res) => {
 
 // ---------- Accounts ----------
 r.get('/accounts', (req, res) => {
-  const rows = db.prepare(`SELECT u.*, p.name AS package, (SELECT domain FROM domains d WHERE d.user_id = u.id AND d.kind = 'main') AS domain,
+  const rows = db.prepare(`SELECT u.*, p.name AS package, (SELECT username FROM users o WHERE o.id = u.owner_id) AS owner, (SELECT domain FROM domains d WHERE d.user_id = u.id AND d.kind = 'main') AS domain,
     (SELECT COUNT(*) FROM domains d WHERE d.user_id = u.id) AS domains FROM users u LEFT JOIN packages p ON p.id = u.package_id WHERE u.role = 'user' ORDER BY u.username`).all();
   res.json(rows.map((u) => ({ ...accounts.publicUser(u), diskMax: accounts.getPackage(u).disk_mb })));
 });
@@ -65,6 +65,11 @@ r.put('/accounts/:id', ar(async (req, res) => {
   if (req.body.packageId) await accounts.changePackage(u, req.body.packageId);
   if (req.body.password) await accounts.setPassword(u, req.body.password);
   if (req.body.disable2fa) db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(u.id);
+  if (req.body.ownerId !== undefined) {
+    const owner = req.body.ownerId ? db.prepare(`SELECT id FROM users WHERE id = ? AND role = 'reseller'`).get(req.body.ownerId) : null;
+    if (req.body.ownerId && !owner) bad('Unknown reseller');
+    db.prepare('UPDATE users SET owner_id = ? WHERE id = ?').run(owner ? owner.id : null, u.id);
+  }
   auth.audit(req, 'account.modify', u.username); ok(res);
 }));
 r.post('/accounts/:id/suspend', ar(async (req, res) => { const u = acct(req.params.id); await accounts.suspend(u, req.body.reason); auth.audit(req, 'account.suspend', u.username); ok(res); }));
@@ -89,7 +94,8 @@ function pkgInput(b) {
   const o = { name: v.noNewline(String(b.name || '').trim(), 'Name', 60) };
   if (!o.name) bad('Package name is required');
   for (const f of PKG_FIELDS) o[f] = v.int(b[f] ?? 0, 0, 10000000, f);
-  o.shell = bool(b.shell) ? 1 : 0;
+  o.shell = b.shell === true || b.shell === 'true' ? 1 : v.int(b.shell ?? 0, 0, 2, 'Shell access');
+  o.reseller_ok = b.reseller_ok === undefined ? 1 : (bool(b.reseller_ok) ? 1 : 0);
   return o;
 }
 r.get('/packages', (req, res) => res.json(db.prepare(`SELECT p.*, (SELECT COUNT(*) FROM users u WHERE u.package_id = p.id) AS accounts FROM packages p ORDER BY p.name`).all()));
@@ -126,7 +132,7 @@ r.delete('/firewall/:num', ar(async (req, res) => { await firewall.deleteRule(re
 r.post('/firewall/enable', ar(async (req, res) => { await firewall.setEnabled(bool(req.body.on)); ok(res); }));
 
 // ---------- Settings ----------
-const SETTING_KEYS = ['panel_name', 'brand_color', 'logo_url', 'hostname', 'server_ip', 'acme_email', 'ns1', 'ns2', 'dns_enabled', 'mail_enabled',
+const SETTING_KEYS = ['panel_name', 'brand_color', 'logo_url', 'hostname', 'server_ip', 'acme_email', 'ns1', 'ns2', 'dns_enabled', 'mail_enabled', 'spam_enabled',
   'autossl', 'default_php', 'backup_schedule', 'backup_hour', 'backup_retention', 'upload_limit_mb', 'vps_images'];
 r.get('/settings', (req, res) => {
   const all = settings.all();
@@ -143,7 +149,7 @@ r.put('/settings', ar(async (req, res) => {
     if (k === 'acme_email' && val) val = v.email(val);
     if (k === 'brand_color' && !/^#[0-9a-f]{6}$/i.test(val)) bad('Brand colour must be a hex value like #1463d6');
     if (k === 'logo_url' && val) val = v.url(val);
-    if (['dns_enabled', 'mail_enabled', 'autossl'].includes(k)) val = bool(b[k]) ? '1' : '0';
+    if (['dns_enabled', 'mail_enabled', 'autossl', 'spam_enabled'].includes(k)) val = bool(b[k]) ? '1' : '0';
     if (k === 'backup_schedule' && !['off', 'daily', 'weekly'].includes(val)) bad('Invalid backup schedule');
     if (k === 'vps_images') { const arr = JSON.parse(val); if (!Array.isArray(arr) || !arr.every((x) => /^[a-z0-9:\/._-]+$/i.test(x))) bad('Invalid image list'); }
     if (k === 'panel_name') val = v.noNewline(val, 'Panel name', 40);
@@ -185,6 +191,32 @@ r.post('/admins', ar(async (req, res) => {
 r.delete('/admins/:id', (req, res) => {
   if (+req.params.id === req.user.id) return res.status(400).json({ error: 'You cannot delete yourself' });
   db.prepare(`DELETE FROM users WHERE id = ? AND role = 'admin'`).run(req.params.id); ok(res);
+});
+
+// ---------- Resellers ----------
+r.get('/resellers', (req, res) => res.json(db.prepare(`SELECT r.id, r.username, r.email, r.max_accounts, r.status, r.created_at, r.last_login_at,
+  (SELECT COUNT(*) FROM users u WHERE u.owner_id = r.id AND u.role = 'user') AS accounts FROM users r WHERE r.role = 'reseller' ORDER BY r.username`).all()));
+r.post('/resellers', ar(async (req, res) => {
+  const username = String(req.body.username || '').trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_.-]{2,31}$/.test(username)) bad('Invalid username');
+  if (db.prepare('SELECT 1 FROM users WHERE username = ?').get(username)) bad('Username taken');
+  db.prepare(`INSERT INTO users (username, email, password_hash, role, max_accounts) VALUES (?,?,?, 'reseller', ?)`)
+    .run(username, req.body.email ? v.email(req.body.email) : null, await auth.hashPassword(v.password(req.body.password, 10)), v.int(req.body.maxAccounts ?? 0, 0, 100000, 'Max accounts'));
+  auth.audit(req, 'reseller.create', username); ok(res);
+}));
+r.put('/resellers/:id', ar(async (req, res) => {
+  const rs = db.prepare(`SELECT * FROM users WHERE id = ? AND role = 'reseller'`).get(req.params.id);
+  if (!rs) fail(404, 'Reseller not found');
+  if (req.body.maxAccounts !== undefined) db.prepare('UPDATE users SET max_accounts = ? WHERE id = ?').run(v.int(req.body.maxAccounts, 0, 100000, 'Max accounts'), rs.id);
+  if (req.body.email !== undefined) db.prepare('UPDATE users SET email = ? WHERE id = ?').run(req.body.email ? v.email(req.body.email) : null, rs.id);
+  if (req.body.password) db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await auth.hashPassword(v.password(req.body.password, 10)), rs.id);
+  if (req.body.status) { db.prepare('UPDATE users SET status = ? WHERE id = ?').run(req.body.status === 'suspended' ? 'suspended' : 'active', rs.id); if (req.body.status === 'suspended') db.prepare('DELETE FROM sessions WHERE user_id = ?').run(rs.id); }
+  ok(res);
+}));
+r.delete('/resellers/:id', (req, res) => {
+  db.prepare(`UPDATE users SET owner_id = NULL WHERE owner_id = ?`).run(req.params.id);
+  db.prepare(`DELETE FROM users WHERE id = ? AND role = 'reseller'`).run(req.params.id);
+  auth.audit(req, 'reseller.delete', req.params.id); ok(res);
 });
 
 // ---------- API tokens ----------

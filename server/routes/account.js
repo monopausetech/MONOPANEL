@@ -24,6 +24,8 @@ const ftp = require('../services/ftp');
 const cron = require('../services/cron');
 const backups = require('../services/backups');
 const files = require('../services/files');
+const mx = require('../services/mailextras');
+const pma = require('../services/pma');
 const filesRouter = require('./files');
 
 const r = express.Router();
@@ -204,6 +206,86 @@ r.post('/email/repair/:domainId', ar(async (req, res) => {
   await email.ensureDkim(d.domain); await email.sync(); await dns.syncMailRecords(U(req), d); ok(res);
 }));
 
+// Spam filters, autoresponders, email filters, track delivery
+r.get('/spam', (req, res) => res.json(mx.spamGet(U(req))));
+r.put('/spam', ar(async (req, res) => { await mx.spamUpdate(U(req), req.body); log(req, 'spam.update'); ok(res); }));
+r.post('/spam/lists', ar(async (req, res) => { await mx.spamListAdd(U(req), req.body.kind, req.body.entry); ok(res); }));
+r.delete('/spam/lists/:id', ar(async (req, res) => { await mx.spamListRemove(U(req), req.params.id); ok(res); }));
+r.get('/autoresponders', (req, res) => res.json(mx.listAutoresponders(U(req))));
+r.post('/autoresponders', ar(async (req, res) => { await mx.saveAutoresponder(U(req), req.body); log(req, 'autoresponder.save', req.body.emailId); ok(res); }));
+r.delete('/autoresponders/:id', ar(async (req, res) => { await mx.deleteAutoresponder(U(req), req.params.id); ok(res); }));
+r.get('/email/:id/filters', (req, res) => res.json(mx.listFilters(U(req), req.params.id)));
+r.post('/email/:id/filters', ar(async (req, res) => { await mx.addFilter(U(req), { ...req.body, emailId: req.params.id }); ok(res); }));
+r.delete('/filters/:id', ar(async (req, res) => { await mx.deleteFilter(U(req), req.params.id); ok(res); }));
+r.get('/email/track', ar(async (req, res) => res.json(await mx.trackDelivery(U(req), req.query.q))));
+
+// phpMyAdmin single sign-on
+r.post('/phpmyadmin', ar(async (req, res) => { log(req, 'phpmyadmin.login'); res.json({ url: await pma.createSession(U(req)) }); }));
+
+// Error pages (custom <code>.html in the document root)
+const ERROR_CODES = ['400', '401', '403', '404', '500', '502', '503'];
+r.get('/domains/:id/errorpages', ar(async (req, res) => {
+  const d = domains.get(U(req), req.params.id);
+  const enabled = JSON.parse(d.error_pages || '{}');
+  const pages = {};
+  for (const c of ERROR_CODES) pages[c] = (await runAs(req.account.linux_user, 'cat', [`${d.doc_root}/${c}.html`], { allowFail: true })).stdout;
+  res.json({ codes: ERROR_CODES, enabled, pages, supported: !['proxy', 'vps', 'redirect', 'node', 'python'].includes(d.type) });
+}));
+r.put('/domains/:id/errorpages/:code', ar(async (req, res) => {
+  const d = domains.get(U(req), req.params.id);
+  const code = req.params.code;
+  if (!ERROR_CODES.includes(code)) bad('Unsupported status code');
+  if (['proxy', 'vps', 'redirect', 'node', 'python'].includes(d.type)) bad('Custom error pages apply to PHP, Laravel and static sites');
+  const content = String(req.body.content || '');
+  if (content.length > 200000) bad('Page too large');
+  const enabled = JSON.parse(d.error_pages || '{}');
+  if (content.trim()) { await runAs(req.account.linux_user, 'dd', [`of=${d.doc_root}/${code}.html`, 'status=none'], { input: content }); enabled[code] = true; }
+  else { await runAs(req.account.linux_user, 'rm', ['-f', '--', `${d.doc_root}/${code}.html`], { allowFail: true }); delete enabled[code]; }
+  db.prepare('UPDATE domains SET error_pages = ? WHERE id = ?').run(JSON.stringify(enabled), d.id);
+  await web.applyDomain(d.id); ok(res);
+}));
+
+// Indexes (directory listing)
+r.get('/indexes', (req, res) => res.json(db.prepare('SELECT x.*, d.domain FROM dir_indexes x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = ? ORDER BY d.domain, x.path').all(req.account.id)));
+r.post('/indexes', ar(async (req, res) => {
+  const d = domains.get(U(req), req.body.domainId);
+  let p = String(req.body.path || '').trim(); if (!p.startsWith('/')) p = '/' + p;
+  if (!/^\/[A-Za-z0-9._~\/-]*$/.test(p) || p.includes('..') || p === '/') bad('Enter a folder path such as /downloads');
+  if (db.prepare('SELECT 1 FROM dir_indexes WHERE domain_id = ? AND path = ?').get(d.id, p)) bad('Already enabled for that folder');
+  const id = db.prepare('INSERT INTO dir_indexes (domain_id, path) VALUES (?,?)').run(d.id, p).lastInsertRowid;
+  try { await web.applyDomain(d.id); } catch (e) { db.prepare('DELETE FROM dir_indexes WHERE id = ?').run(id); throw e; }
+  ok(res);
+}));
+r.delete('/indexes/:id', ar(async (req, res) => {
+  const x = db.prepare('SELECT x.*, d.user_id FROM dir_indexes x JOIN domains d ON d.id = x.domain_id WHERE x.id = ?').get(req.params.id);
+  if (!x || x.user_id !== req.account.id) fail(404, 'Not found');
+  db.prepare('DELETE FROM dir_indexes WHERE id = ?').run(x.id); await web.applyDomain(x.domain_id); ok(res);
+}));
+
+// Hotlink protection
+r.get('/hotlink', (req, res) => res.json({ exts: 'jpg,jpeg,gif,png,bmp,webp', allowEmpty: true, extra: [], enabled: false, ...JSON.parse(U(req).hotlink || '{}'),
+  domains: db.prepare('SELECT domain FROM domains WHERE user_id = ?').all(req.account.id).map((d) => d.domain) }));
+r.put('/hotlink', ar(async (req, res) => {
+  const b = req.body;
+  const exts = String(b.exts || 'jpg,jpeg,gif,png,bmp,webp').split(',').map((e) => e.trim().toLowerCase().replace(/^\./, '')).filter(Boolean);
+  if (!exts.length || exts.some((e) => !/^[a-z0-9]{1,8}$/.test(e))) bad('Extensions: comma-separated, e.g. jpg,png,gif');
+  const extra = String(b.extra || '').split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  for (const x of extra) if (!/^(\*\.)?[a-z0-9.-]+\.[a-z]{2,}$/.test(x)) bad(`Invalid domain: ${x}`);
+  const prev = U(req).hotlink;
+  db.prepare('UPDATE users SET hotlink = ? WHERE id = ?').run(JSON.stringify({ enabled: bool(b.enabled), exts: exts.join(','), extra, allowEmpty: b.allowEmpty === undefined ? true : bool(b.allowEmpty) }), req.account.id);
+  try { await web.rebuildUser(req.account.id); } catch (e) { db.prepare('UPDATE users SET hotlink = ? WHERE id = ?').run(prev, req.account.id); await web.rebuildUser(req.account.id).catch(() => {}); throw e; }
+  ok(res);
+}));
+
+// Raw access logs
+r.get('/metrics/raw/:domainId', ar(async (req, res) => {
+  const d = domains.get(U(req), req.params.domainId);
+  const rotated = req.query.rotated === '1';
+  const file = `${config.nginxLogDir}/${d.domain}.access.log${rotated ? '.1' : ''}`;
+  if (!fs.existsSync(file)) fail(404, 'No log file yet');
+  res.download(file, `${d.domain}${rotated ? '-previous' : ''}-access.log`);
+}));
+
 // ---------- DNS ----------
 r.get('/dns', (req, res) => res.json(dns.listZones(U(req))));
 r.get('/dns/:zoneId', (req, res) => res.json(dns.records(U(req), req.params.zoneId)));
@@ -290,7 +372,7 @@ async function writeAuthorizedKeys(user) {
   await runAs(user.linux_user, 'chmod', ['600', file]);
 }
 r.get('/sshkeys', (req, res) => res.json({ keys: db.prepare('SELECT id, name, substr(key, 1, 60) AS preview, created_at FROM ssh_keys WHERE user_id = ?').all(req.account.id),
-  shell: accounts.getPackage(req.account).shell === 1, host: settings.get('hostname'), user: req.account.linux_user }));
+  shell: accounts.getPackage(req.account).shell > 0, shellMode: accounts.getPackage(req.account).shell, host: settings.get('hostname'), user: req.account.linux_user }));
 r.post('/sshkeys', ar(async (req, res) => {
   const key = String(req.body.key || '').trim();
   if (!/^(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp\d+|sk-\S+) [A-Za-z0-9+\/=]+( [^\r\n]*)?$/.test(key)) bad('That is not a valid SSH public key');

@@ -6,6 +6,7 @@ const config = require('../config');
 const { run, mkdirp, service, DRY } = require('../lib/exec');
 const { v, bad, fail, HttpError } = require('../lib/util');
 const auth = require('../lib/auth');
+const jail = require('../lib/jail');
 
 const lazy = (m) => require(`./${m}`);
 const home = (u) => `${config.homeBase}/${u}`;
@@ -58,7 +59,7 @@ async function setLinuxPasswordHash(u, hash) {
 
 // Create the Linux side of an account.
 async function provisionLinux(u, { shell, password }) {
-  await run('useradd', ['-m', '-d', home(u), '-s', shell ? '/bin/bash' : '/usr/sbin/nologin', '-U', '-K', 'UMASK=027', u]);
+  await run('useradd', ['-m', '-d', home(u), '-s', jail.loginShell(shell), '-U', '-K', 'UMASK=027', u]);
   await run('chmod', ['750', home(u)]);
   await run('usermod', ['-aG', u, 'www-data']);
   if (password) await setLinuxPassword(u, password);
@@ -79,7 +80,7 @@ async function create({ username, password, email, packageId, domain, phpVersion
   if (packageId && !pkg) bad('Unknown package');
   if (domain) domain = v.domain(domain);
   if (domain && db.prepare('SELECT 1 FROM domains WHERE domain = ?').get(domain)) bad('That domain already exists on this server');
-  const shell = shellOverride !== undefined ? shellOverride : !!(pkg && pkg.shell);
+  const shell = shellOverride !== undefined ? +shellOverride : (pkg ? pkg.shell : 0);
   const ids = await provisionLinux(username, { shell, password });
   if (passwordHash && /^\$[156]\$/.test(passwordHash)) await setLinuxPasswordHash(username, passwordHash);
   const hash = passwordHash || (await auth.hashPassword(password));
@@ -108,7 +109,8 @@ async function changePackage(user, packageId) {
   const pkg = db.prepare('SELECT * FROM packages WHERE id = ?').get(packageId);
   if (!pkg) bad('Unknown package');
   db.prepare('UPDATE users SET package_id = ? WHERE id = ?').run(pkg.id, user.id);
-  if (user.linux_user) await run('usermod', ['-s', pkg.shell ? '/bin/bash' : '/usr/sbin/nologin', user.linux_user]);
+  if (user.linux_user) await run('usermod', ['-s', jail.loginShell(pkg.shell), user.linux_user]);
+  await lazy('cron').sync(user.id);
 }
 
 async function refreshServices(userId) {
@@ -189,7 +191,7 @@ function summary(user) {
     emails: { used: COUNTERS.emails(user.id), max: pkg.max_emails },
     ftp: { used: COUNTERS.ftp(user.id), max: pkg.max_ftp },
     vps: { used: COUNTERS.vps(user.id), max: pkg.max_vps },
-    shell: !!pkg.shell,
+    shell: !!pkg.shell, shellMode: pkg.shell || 0,
   };
 }
 

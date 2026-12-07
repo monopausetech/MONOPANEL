@@ -161,12 +161,43 @@ CREATE INDEX IF NOT EXISTS idx_jobs_user ON jobs(user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit(created_at);
 `);
 
+db.exec(`
+CREATE TABLE IF NOT EXISTS email_autoresponders (
+  id INTEGER PRIMARY KEY, email_id INTEGER NOT NULL UNIQUE REFERENCES email_accounts(id) ON DELETE CASCADE,
+  from_name TEXT, subject TEXT NOT NULL, body TEXT NOT NULL, interval_hours INTEGER DEFAULT 8,
+  start_at TEXT, stop_at TEXT, enabled INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS email_filters (
+  id INTEGER PRIMARY KEY, email_id INTEGER NOT NULL REFERENCES email_accounts(id) ON DELETE CASCADE,
+  name TEXT, field TEXT NOT NULL, op TEXT NOT NULL, value TEXT NOT NULL, action TEXT NOT NULL, arg TEXT, position INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS spam_lists (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, entry TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dir_indexes (
+  id INTEGER PRIMARY KEY, domain_id INTEGER NOT NULL REFERENCES domains(id) ON DELETE CASCADE, path TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pma_sessions (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, db_user TEXT NOT NULL, created_at INTEGER NOT NULL
+);
+`);
+
 // Lightweight forward migrations: add columns introduced after first install.
 function ensureColumn(table, column, ddl) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
   if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
 }
 ensureColumn('users', 'cron_email', 'cron_email TEXT');
+ensureColumn('users', 'spam_enabled', 'spam_enabled INTEGER DEFAULT 1');
+ensureColumn('users', 'spam_score', 'spam_score REAL DEFAULT 6');
+ensureColumn('users', 'spam_move', 'spam_move INTEGER DEFAULT 1');
+ensureColumn('users', 'spam_delete', 'spam_delete INTEGER DEFAULT 0');
+ensureColumn('users', 'spam_delete_score', 'spam_delete_score REAL DEFAULT 15');
+ensureColumn('users', 'hotlink', "hotlink TEXT DEFAULT '{}'");
+ensureColumn('users', 'owner_id', 'owner_id INTEGER');
+ensureColumn('users', 'max_accounts', 'max_accounts INTEGER DEFAULT 0');
+ensureColumn('packages', 'reseller_ok', 'reseller_ok INTEGER DEFAULT 1');
+ensureColumn('domains', 'error_pages', "error_pages TEXT DEFAULT '{}'");
 
 if (!db.prepare('SELECT 1 FROM packages LIMIT 1').get()) {
   const ins = db.prepare(`INSERT INTO packages (name, disk_mb, bandwidth_mb, max_domains, max_dbs, max_emails, max_ftp, max_vps, vps_cpu, vps_ram_mb, vps_disk_gb, shell)

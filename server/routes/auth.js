@@ -44,6 +44,7 @@ r.get('/me', auth.requireAuth, (req, res) => {
   const u = req.user;
   const imp = req.session.impersonator_id ? db.prepare('SELECT id, username FROM users WHERE id = ?').get(req.session.impersonator_id) : null;
   const out = { user: accounts.publicUser(u), impersonator: imp };
+  if (u.role === 'reseller') out.reseller = { maxAccounts: u.max_accounts || 0 };
   if (u.role === 'user') {
     out.summary = accounts.summary(u);
     out.info = { home: accounts.home(u.linux_user), ip: settings.get('server_ip'), hostname: settings.get('hostname'),
@@ -56,7 +57,7 @@ r.get('/me', auth.requireAuth, (req, res) => {
 
 r.post('/me/return', auth.requireAuth, ar(async (req, res) => {
   if (!req.session.impersonator_id) bad('Not impersonating');
-  const admin = db.prepare(`SELECT * FROM users WHERE id = ? AND role = 'admin'`).get(req.session.impersonator_id);
+  const admin = db.prepare(`SELECT * FROM users WHERE id = ? AND role IN ('admin','reseller')`).get(req.session.impersonator_id);
   if (!admin) fail(403, 'Admin session not found');
   auth.destroySession(req, res);
   auth.createSession(res, req, admin.id);
