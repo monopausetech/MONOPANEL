@@ -108,9 +108,8 @@ do_update() {
     if [ -n "$prev" ]; then warn "npm failed — rolling back to ${prev:0:7}"; git reset --hard "$prev" >/dev/null; npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true; svc_restart; fi
     die "Update failed (see above). The previous version is still running."
   fi
-  [ -f scripts/post-update.sh ] && { say "Applying configuration changes"; bash scripts/post-update.sh || warn "post-update reported a problem"; }
-  node server/cli.js set update_repo "$REPO" >/dev/null 2>&1 || true
-  node server/cli.js set update_branch "$BRANCH" >/dev/null 2>&1 || true
+  [ -f scripts/post-update.sh ] && { say "Applying configuration changes"; (set -a; . /etc/monopanel/panel.env; set +a; bash scripts/post-update.sh) || warn "post-update reported a problem"; }
+  (set -a; . /etc/monopanel/panel.env; set +a; node server/cli.js set update_repo "$REPO"; node server/cli.js set update_branch "$BRANCH") >/dev/null 2>&1 || true
   svc_restart
   sleep 3
   after="$(version)"
@@ -120,7 +119,8 @@ do_update() {
 do_status() {
   if ! installed; then warn "MonoPanel is not installed on this server."; return; fi
   echo "  MonoPanel version: $(version) ($(git -C "$APP" log -1 --format='%h, %cr' 2>/dev/null || echo 'no git'))"
-  echo "  Hostname:          $(node -e "process.chdir('$APP');console.log(require('./server/lib/settings').get('hostname'))" 2>/dev/null)"
+  echo "  Hostname:          $(cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && node server/cli.js get hostname 2>/dev/null)"
+  echo "  Self-update:       $(cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && node server/cli.js get update_repo 2>/dev/null) (auto: $(cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && node server/cli.js get auto_update 2>/dev/null))"
   for s in monopanel nginx apache2 mariadb postfix dovecot named pure-ftpd rspamd fail2ban incus; do
     if [ -d /run/systemd/system ]; then st="$(systemctl is-active "$s" 2>/dev/null || true)"; else st="?"; fi
     printf '  %-18s %s\n' "$s" "$st"
@@ -139,7 +139,7 @@ case "$MODE" in
   creds)       if [ -f "$LOG" ]; then grep -aE "Admin \(WHM|Accounts \(cPanel|Webmail|Admin login|Nameservers|webhook|hooks/update" "$LOG" | sed 's/\x1b\[[0-9;]*m//g'; else warn "No install log found ($LOG)."; fi ;;
   reset-admin) installed || die "MonoPanel is not installed."
                U="${MP_ADMIN_USER:-admin}"; P="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 16)"
-               (cd "$APP" && node server/cli.js reset-password "$U" "$P" >/dev/null && node server/cli.js disable-2fa "$U" >/dev/null) || die "Could not reset — is \"$U\" the admin username?"
+               (cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && node server/cli.js reset-password "$U" "$P" >/dev/null && node server/cli.js disable-2fa "$U" >/dev/null) || die "Could not reset — is \"$U\" the admin username?"
                ok "New login for $U: ${c_b}$P${c_0}   (two-step verification was turned off; turn it back on after logging in)" ;;
   *)           die "Unknown MP_MODE: $MODE" ;;
 esac
