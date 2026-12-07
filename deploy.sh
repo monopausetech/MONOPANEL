@@ -61,7 +61,7 @@ run() {
   local mode="$1"
   [ "$mode" = auto ] || [ "$mode" = update ] && push_first
   echo; echo "==> Connecting to $TARGET (mode: $mode) …"; echo
-  ssh -t "${SSHOPTS[@]}" "$TARGET" "S=; [ \$(id -u) -eq 0 ] || S=sudo; (curl -fsSL $RAW/$BRANCH/scripts/remote-deploy.sh 2>/dev/null || wget -qO- $RAW/$BRANCH/scripts/remote-deploy.sh) > /tmp/mp-deploy.sh && \$S env MP_MODE=$mode MP_REPO=$REPO MP_BRANCH=$BRANCH MP_ADMIN_USER=$ADMIN_USER $EXTRA bash /tmp/mp-deploy.sh"
+  ssh -t "${SSHOPTS[@]}" "$TARGET" "S=; [ \$(id -u) -eq 0 ] || S=sudo; (curl -fsSL $RAW/$BRANCH/scripts/remote-deploy.sh?t=$(date +%s) 2>/dev/null || wget -qO- $RAW/$BRANCH/scripts/remote-deploy.sh) > /tmp/mp-deploy.sh && \$S env MP_MODE=$mode MP_REPO=$REPO MP_BRANCH=$BRANCH MP_ADMIN_USER=$ADMIN_USER $EXTRA bash /tmp/mp-deploy.sh"
   local rc=$?
   echo
   if [ $rc = 0 ]; then echo " [OK] Done."; case "$mode" in auto|install|update) links ;; esac

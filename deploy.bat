@@ -147,7 +147,7 @@ echo.
 echo  ==^> Connecting to !TARGET! (mode: !MODE!) ...
 echo      If asked, type the SSH password for !VPS_USER! (nothing shows while typing).
 echo.
-set "REMOTE=S=; [ $(id -u) -eq 0 ] || S=sudo; (curl -fsSL !RAW!/!BRANCH!/scripts/remote-deploy.sh 2>/dev/null || wget -qO- !RAW!/!BRANCH!/scripts/remote-deploy.sh) > /tmp/mp-deploy.sh && $S env MP_MODE=!MODE! MP_REPO=!REPO! MP_BRANCH=!BRANCH! MP_ADMIN_USER=!ADMIN_USER! !EXTRA! bash /tmp/mp-deploy.sh"
+set "REMOTE=S=; [ $(id -u) -eq 0 ] || S=sudo; (curl -fsSL !RAW!/!BRANCH!/scripts/remote-deploy.sh?t=$(date +%%s) 2>/dev/null || wget -qO- !RAW!/!BRANCH!/scripts/remote-deploy.sh) > /tmp/mp-deploy.sh && $S env MP_MODE=!MODE! MP_REPO=!REPO! MP_BRANCH=!BRANCH! MP_ADMIN_USER=!ADMIN_USER! !EXTRA! bash /tmp/mp-deploy.sh"
 ssh -t !SSHOPTS! !TARGET! "!REMOTE!"
 set "RC=!errorlevel!"
 echo.

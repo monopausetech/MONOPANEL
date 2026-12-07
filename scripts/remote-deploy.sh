@@ -78,6 +78,7 @@ do_install() {
     follow; exit $?
   fi
   fetch_source
+  if [ -z "${MP_REEXEC:-}" ] && ! cmp -s "$0" "$SRC/scripts/remote-deploy.sh" 2>/dev/null; then export MP_REEXEC=1; exec bash "$SRC/scripts/remote-deploy.sh"; fi
   say "Running the MonoPanel installer (10–20 minutes on a fresh server)"
   echo "  It runs in the background on the server: if this window closes, it keeps going."
   echo "  Re-run the deploy and choose “Watch install” to follow it again."
@@ -101,6 +102,8 @@ do_update() {
   git fetch --depth 50 origin "$BRANCH"
   local prev; prev="$(git rev-parse --verify -q HEAD || true)"
   git reset --hard "origin/$BRANCH" >/dev/null
+  # Always finish with the deploy script from the code we just pulled.
+  if [ -z "${MP_REEXEC:-}" ] && ! cmp -s "$0" "$APP/scripts/remote-deploy.sh" 2>/dev/null; then export MP_REEXEC=1; exec bash "$APP/scripts/remote-deploy.sh"; fi
   ok "Code at $(git log -1 --format='%h %s' | cut -c1-80)"
   say "Installing dependencies"
   if ! npm ci --omit=dev --no-audit --no-fund >/tmp/mp-npm.log 2>&1; then
