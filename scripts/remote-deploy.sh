@@ -11,7 +11,14 @@
 #   MP_MODE=reset-admin  set a new random password for the first administrator
 #
 # Other settings are passed straight to install.sh (MP_HOSTNAME, MP_EMAIL, MP_ADMIN_USER, MP_NO_VPS ...).
+#
+# setup.bat uploads the code instead of using GitHub:
+#   MP_LOCAL_DIR=/root/monopanel-upload          use these uploaded files
+#   MP_SETUP_ENV=/root/monopanel-setup.env       settings file (root-only, deleted after use)
+#   MP_PROVISION=/root/monopanel-provision.json  accounts/mailboxes/databases/relay to create
 set -euo pipefail
+
+if [ -n "${MP_SETUP_ENV:-}" ] && [ -f "$MP_SETUP_ENV" ]; then set -a; . "$MP_SETUP_ENV"; set +a; fi
 
 REPO="${MP_REPO:-https://github.com/monopausetech/MONOPANEL.git}"
 BRANCH="${MP_BRANCH:-main}"
@@ -19,6 +26,9 @@ MODE="${MP_MODE:-auto}"
 SRC="${MP_SRC:-/root/monopanel-src}"
 APP="${MP_APP:-/opt/monopanel}"
 LOG="${MP_LOG:-/root/monopanel-install.log}"
+RUNNER=/root/.monopanel-run.sh
+PROV="${MP_PROVISION:-}"
+LOCAL="${MP_LOCAL_DIR:-}"
 
 c_b=$'\e[1m'; c_ok=$'\e[32m'; c_warn=$'\e[33m'; c_err=$'\e[31m'; c_0=$'\e[0m'
 say()  { echo "${c_b}==> $*${c_0}"; }
@@ -43,6 +53,12 @@ ensure_git() {
 }
 
 fetch_source() {
+  if [ -n "$LOCAL" ]; then
+    if [ -d "$LOCAL" ]; then rm -rf "$SRC"; mv "$LOCAL" "$SRC"; fi
+    [ -f "$SRC/install.sh" ] || die "The uploaded files are incomplete ($SRC/install.sh missing)."
+    ok "Using the uploaded MonoPanel $(grep -o '"version": *"[^"]*"' "$SRC/package.json" | head -1 | cut -d'"' -f4)"
+    return
+  fi
   ensure_git
   if [ -d "$SRC/.git" ]; then
     say "Updating source in $SRC ($BRANCH)"
@@ -57,6 +73,16 @@ fetch_source() {
   ok "Source at $(git -C "$SRC" log -1 --format='%h %s' | cut -c1-80)"
 }
 
+running() { pgrep -f "$RUNNER" >/dev/null 2>&1 || pgrep -f "$SRC/install.sh" >/dev/null 2>&1; }
+
+# Create accounts, mailboxes, databases and the mail relay from the setup file.
+provision_now() {
+  [ -n "$PROV" ] && [ -f "$PROV" ] || return 0
+  say "Creating your accounts, mailboxes and databases"
+  (cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && node server/cli.js provision "$PROV") || warn "Some items could not be created (see above)."
+  rm -f "$PROV"
+}
+
 # Print the install log as it grows until the installer writes its exit marker.
 follow() {
   local n=0 total code
@@ -65,7 +91,7 @@ follow() {
     total=$(wc -l < "$LOG")
     if [ "$total" -gt "$n" ]; then sed -n "$((n + 1)),${total}p" "$LOG" | grep -av '^__MP_EXIT__=' || true; n=$total; fi
     grep -aq '^__MP_EXIT__=' "$LOG" && break
-    if ! pgrep -f "$SRC/install.sh" >/dev/null 2>&1 && ! grep -aq '^__MP_EXIT__=' "$LOG"; then sleep 3; grep -aq '^__MP_EXIT__=' "$LOG" || { warn "The installer stopped without finishing."; return 1; }; fi
+    if ! running && ! grep -aq '^__MP_EXIT__=' "$LOG"; then sleep 3; grep -aq '^__MP_EXIT__=' "$LOG" || { warn "The installer stopped without finishing."; return 1; }; fi
     sleep 2
   done
   code=$(grep -ao '^__MP_EXIT__=[0-9]*' "$LOG" | tail -1 | cut -d= -f2)
@@ -73,24 +99,63 @@ follow() {
 }
 
 do_install() {
-  if pgrep -f "$SRC/install.sh" >/dev/null 2>&1; then
+  if running; then
     warn "An install is already running — showing its progress."
     follow; exit $?
   fi
   fetch_source
-  if [ -z "${MP_REEXEC:-}" ] && ! cmp -s "$0" "$SRC/scripts/remote-deploy.sh" 2>/dev/null; then export MP_REEXEC=1; exec bash "$SRC/scripts/remote-deploy.sh"; fi
+  if [ -z "$LOCAL" ] && [ -z "${MP_REEXEC:-}" ] && ! cmp -s "$0" "$SRC/scripts/remote-deploy.sh" 2>/dev/null; then export MP_REEXEC=1; exec bash "$SRC/scripts/remote-deploy.sh"; fi
   say "Running the MonoPanel installer (10–20 minutes on a fresh server)"
   echo "  It runs in the background on the server: if this window closes, it keeps going."
   echo "  Re-run the deploy and choose “Watch install” to follow it again."
-  export MP_NONINTERACTIVE=1 MP_UPDATE_REPO="${MP_UPDATE_REPO:-$REPO}"
+  export MP_NONINTERACTIVE=1
+  [ -n "$LOCAL" ] || export MP_UPDATE_REPO="${MP_UPDATE_REPO:-$REPO}"
   : > "$LOG"; chmod 600 "$LOG"   # root-only: it contains the first admin password
-  setsid bash -c "bash '$SRC/install.sh'; echo \"__MP_EXIT__=\$?\"" >> "$LOG" 2>&1 < /dev/null &
+  # The installer (+ provisioning) runs detached so a dropped SSH session can't stop it.
+  cat > "$RUNNER" <<RUN
+bash "$SRC/install.sh"; rc=\$?
+if [ \$rc -eq 0 ] && [ -n "$PROV" ] && [ -f "$PROV" ]; then
+  echo; echo "==> Creating your accounts, mailboxes and databases"
+  (cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && node server/cli.js provision "$PROV") || echo "  ! Some items could not be created"
+  rm -f "$PROV"
+fi
+[ -n "${MP_SETUP_ENV:-}" ] && rm -f "${MP_SETUP_ENV:-}"
+echo "__MP_EXIT__=\$rc"
+RUN
+  chmod 700 "$RUNNER"
+  setsid bash "$RUNNER" >> "$LOG" 2>&1 < /dev/null &
   sleep 1
   follow; exit $?
 }
 
+do_update_local() {
+  local before after bk
+  before="$(version)"
+  say "Updating MonoPanel $before with the uploaded files"
+  bk="/root/monopanel-backup-$(date +%Y%m%d-%H%M%S).tgz"
+  tar -czf "$bk" --exclude=node_modules -C "$APP" . && ok "Backup of the current code: $bk"
+  command -v rsync >/dev/null 2>&1 || apt-get install -y -qq rsync >/dev/null 2>&1 || true
+  rsync -a --delete --exclude node_modules --exclude data --exclude .git --exclude deploy.cfg --exclude setup.cfg "$LOCAL/" "$APP/"
+  rm -rf "$LOCAL"
+  cd "$APP"
+  say "Installing dependencies"
+  if ! npm ci --omit=dev --no-audit --no-fund >/tmp/mp-npm.log 2>&1; then
+    tail -20 /tmp/mp-npm.log
+    warn "npm failed — restoring the previous code"
+    tar -xzf "$bk" -C "$APP"; npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true; svc_restart
+    die "Update failed (see above). The previous version is running again."
+  fi
+  [ -f scripts/post-update.sh ] && { say "Applying configuration changes"; (set -a; . /etc/monopanel/panel.env; set +a; bash scripts/post-update.sh) || warn "post-update reported a problem"; }
+  svc_restart; sleep 3
+  provision_now
+  if [ -n "${MP_SETUP_ENV:-}" ]; then rm -f "$MP_SETUP_ENV"; fi
+  after="$(version)"
+  if curl -fsS --max-time 5 http://127.0.0.1:7080/api/meta >/dev/null 2>&1; then ok "MonoPanel $after is running (was $before)"; else warn "The panel did not answer yet — check: journalctl -u monopanel -n 50"; fi
+}
+
 do_update() {
   installed || die "MonoPanel is not installed here yet — run the deploy in install mode."
+  if [ -n "$LOCAL" ]; then do_update_local; return; fi
   ensure_git
   local before after
   before="$(version)"
@@ -117,6 +182,7 @@ do_update() {
   sleep 3
   after="$(version)"
   if curl -fsS --max-time 5 http://127.0.0.1:7080/api/meta >/dev/null 2>&1; then ok "MonoPanel $after is running (was $before)"; else warn "The panel did not answer yet — check: journalctl -u monopanel -n 50"; fi
+  provision_now
 }
 
 do_status() {

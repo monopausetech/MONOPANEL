@@ -10,11 +10,27 @@ A self-hosted hosting control panel with a cPanel-style account panel and a WHM-
 
 ---
 
+## Setup wizard (Windows): `setup.bat`
+
+The easiest way to get a server running. Download this folder to your PC and double-click **`setup.bat`**. It asks for:
+
+1. **Your VPS:** IP address, SSH port and user.
+2. **The panel:** hostname (e.g. `panel.yourdomain.com`), nameserver domain (`ns1`/`ns2`), your email, administrator username and password (or a generated one), PHP versions, VPS hosting on/off, automatic updates on/off.
+3. **Email sending (optional):** an outgoing relay such as Brevo, Mailgun or Amazon SES, for providers that block port 25.
+4. **Your first hosting account (optional):** domain, cPanel username and password, package, a mailbox (e.g. `info@`) and a MySQL database.
+
+Then it **uploads this folder** to the server (no GitHub needed) and installs everything. It also creates the account, mailbox, database and relay. At the end it prints every login and the DNS records to set at your registrar, and can save them to your Desktop.
+
+- You type the SSH password once. The wizard installs an SSH key so later connections don't ask again.
+- The install runs in the background on the server, so a dropped connection doesn't stop it (`deploy.bat` → *Watch a running install*).
+- Your answers (never passwords) are saved in `setup.cfg`, so re-running only needs Enter.
+- **Re-run it on a server that already has MonoPanel:** it uploads your local files as an update (a backup is kept on the server) and creates any new account you enter.
+
 ## One-click deploy from your computer
 
 You need a **fresh Ubuntu 22.04 or 24.04** VPS (2 GB RAM minimum, 4 GB+ recommended) and its root (or sudo) SSH login.
 
-**Windows:** double-click **`deploy.bat`**. **macOS / Linux:** run `./deploy.sh`.
+**Windows:** double-click **`deploy.bat`**. **macOS / Linux:** run `./deploy.sh`. (`deploy` installs/updates from **GitHub**; `setup.bat` uploads **your local folder**.)
 
 The first run asks for the VPS IP, SSH port/user, panel hostname and your email, and saves them in `deploy.cfg` (no passwords are stored). Then it connects over SSH (you type the SSH password; option 9 installs an SSH key so you never have to again) and:
 

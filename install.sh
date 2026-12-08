@@ -15,6 +15,7 @@
 #    MP_AUTO_UPDATE=0                don't auto-install new commits (default: on when a repo is set)
 #    MP_UPDATE_TOKEN=github_pat_...  token if the repo is private
 #    MP_NO_VPS=1                     skip Incus (VPS) setup
+#    MP_NS_BASE=example.com          nameservers become ns1.example.com / ns2.example.com (default: from the hostname)
 #    MP_VPS_POOL_GB=100              size of the VPS storage pool (default: 40% of free disk)
 #    MP_NONINTERACTIVE=1             never prompt
 # =============================================================================
@@ -598,7 +599,7 @@ EOF
 chmod +x /etc/letsencrypt/renewal-hooks/deploy/monopanel.sh
 
 # Initial settings + first administrator
-NS_BASE=$(echo "$HOST" | awk -F. '{ if (NF>2) { $1=""; sub(/^ /,""); gsub(/ /,"."); print } else print }')
+NS_BASE=${MP_NS_BASE:-}; [ -n "$NS_BASE" ] || NS_BASE=$(echo "$HOST" | awk -F. '{ if (NF>2) { $1=""; sub(/^ /,""); gsub(/ /,"."); print } else print }')
 export MP_DATA_DIR=$DATA MP_ENV_FILE=$ETC/panel.env
 node server/cli.js set hostname "$HOST" >/dev/null
 node server/cli.js set server_ip "$SERVER_IP" >/dev/null
