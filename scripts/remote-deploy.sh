@@ -40,7 +40,20 @@ die()  { echo "${c_err}  ✖ $*${c_0}" >&2; exit 1; }
 . /etc/os-release 2>/dev/null || true
 [ "${ID:-}" = ubuntu ] || warn "MonoPanel is built for Ubuntu 22.04/24.04 (this is ${PRETTY_NAME:-unknown})."
 
-installed() { [ -f /etc/monopanel/panel.env ] && [ -f "$APP/server/index.js" ]; }
+# Installed = the installer reached its end. Its marker file, or (installs from before the marker existed)
+# an enabled panel service. A half-finished install counts as "not installed", so a re-run finishes it.
+installed() {
+  [ -f /etc/monopanel/panel.env ] && [ -f "$APP/server/index.js" ] || return 1
+  [ -f /etc/monopanel/installed ] && return 0
+  [ -f /etc/monopanel/install-started ] && return 1      # this installer started but did not reach the end
+  # Installs made before the marker files existed
+  systemctl is-enabled --quiet monopanel 2>/dev/null || curl -fsS --max-time 3 http://127.0.0.1:7080/api/meta >/dev/null 2>&1
+}
+# npm ci + make sure the native modules really run (a mismatch crashes node instead of failing npm).
+npm_deps() {
+  npm ci --omit=dev --no-audit --no-fund >/tmp/mp-npm.log 2>&1 || return 1
+  bash scripts/check-native.sh --fix >>/tmp/mp-npm.log 2>&1 || return 1
+}
 svc_restart() { if [ -d /run/systemd/system ]; then systemctl restart monopanel; else (cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && pkill -f "node server/index.js" || true; nohup node server/index.js >/var/log/monopanel.log 2>&1 &); fi; }
 version() { node -p "require('$APP/package.json').version" 2>/dev/null || echo "?"; }
 
@@ -117,8 +130,8 @@ bash "$SRC/install.sh"; rc=\$?
 if [ \$rc -eq 0 ] && [ -n "$PROV" ] && [ -f "$PROV" ]; then
   echo; echo "==> Creating your accounts, mailboxes and databases"
   (cd "$APP" && set -a && . /etc/monopanel/panel.env && set +a && node server/cli.js provision "$PROV") || echo "  ! Some items could not be created"
-  rm -f "$PROV"
 fi
+[ -n "$PROV" ] && rm -f "$PROV"
 [ -n "${MP_SETUP_ENV:-}" ] && rm -f "${MP_SETUP_ENV:-}"
 echo "__MP_EXIT__=\$rc"
 RUN
@@ -139,9 +152,9 @@ do_update_local() {
   rm -rf "$LOCAL"
   cd "$APP"
   say "Installing dependencies"
-  if ! npm ci --omit=dev --no-audit --no-fund >/tmp/mp-npm.log 2>&1; then
+  if ! npm_deps; then
     tail -20 /tmp/mp-npm.log
-    warn "npm failed — restoring the previous code"
+    warn "Dependencies failed — restoring the previous code"
     tar -xzf "$bk" -C "$APP"; npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true; svc_restart
     die "Update failed (see above). The previous version is running again."
   fi
@@ -171,9 +184,9 @@ do_update() {
   if [ -z "${MP_REEXEC:-}" ] && ! cmp -s "$0" "$APP/scripts/remote-deploy.sh" 2>/dev/null; then export MP_REEXEC=1; exec bash "$APP/scripts/remote-deploy.sh"; fi
   ok "Code at $(git log -1 --format='%h %s' | cut -c1-80)"
   say "Installing dependencies"
-  if ! npm ci --omit=dev --no-audit --no-fund >/tmp/mp-npm.log 2>&1; then
+  if ! npm_deps; then
     tail -20 /tmp/mp-npm.log
-    if [ -n "$prev" ]; then warn "npm failed — rolling back to ${prev:0:7}"; git reset --hard "$prev" >/dev/null; npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true; svc_restart; fi
+    if [ -n "$prev" ]; then warn "Dependencies failed — rolling back to ${prev:0:7}"; git reset --hard "$prev" >/dev/null; npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || true; svc_restart; fi
     die "Update failed (see above). The previous version is still running."
   fi
   [ -f scripts/post-update.sh ] && { say "Applying configuration changes"; (set -a; . /etc/monopanel/panel.env; set +a; bash scripts/post-update.sh) || warn "post-update reported a problem"; }

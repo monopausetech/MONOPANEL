@@ -24,6 +24,7 @@ Then it **uploads this folder** to the server (no GitHub needed) and installs ev
 - You type the SSH password once. The wizard installs an SSH key so later connections don't ask again.
 - The install runs in the background on the server, so a dropped connection doesn't stop it (`deploy.bat` → *Watch a running install*).
 - Your answers (never passwords) are saved in `setup.cfg`, so re-running only needs Enter.
+- **If an install stops with an error:** fix the cause (or update this folder) and run `setup.bat` again. An install that did not reach the end is run again from the start (every step is safe to repeat); only a finished install is treated as "already installed".
 - **Re-run it on a server that already has MonoPanel:** it uploads your local files as an update (a backup is kept on the server) and creates any new account you enter.
 
 ## One-click deploy from your computer
@@ -56,7 +57,7 @@ git clone https://github.com/monopausetech/MONOPANEL.git && cd MONOPANEL
 MP_HOSTNAME=panel.yourdomain.com MP_EMAIL=you@yourdomain.com bash install.sh
 ```
 
-The installer sets up Nginx, Apache (for `.htaccess` sites), PHP-FPM (8.1–8.3 by default, any of 7.4–8.4 with `MP_PHP_VERSIONS`), MariaDB, phpMyAdmin, Postfix + Dovecot + OpenDKIM + Roundcube, BIND, Pure-FTPd, Certbot, Incus (VPS), UFW and MonoPanel itself (systemd service `monopanel`). At the end it prints the admin login.
+The installer installs **Node.js 22** (NodeSource) if the server has an older version, then checks that the panel's database and terminal modules really run on it (rebuilding them from source if needed). It sets up Nginx, Apache (for `.htaccess` sites), PHP-FPM (8.1–8.3 by default, any of 7.4–8.4 with `MP_PHP_VERSIONS`), MariaDB, phpMyAdmin, Postfix + Dovecot + OpenDKIM + Roundcube, BIND, Pure-FTPd, Certbot, Incus (VPS), UFW and MonoPanel itself (systemd service `monopanel`). At the end it prints the admin login.
 
 | Variable | Purpose |
 |---|---|

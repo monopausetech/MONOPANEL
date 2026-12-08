@@ -79,11 +79,17 @@ apt-get install -y -qq curl wget git unzip zip tar gzip bzip2 xz-utils rsync acl
 ok "Base packages"
 
 step "Installing Node.js"
-NODE_MAJOR=0; have node && NODE_MAJOR=$(node -v | sed 's/v\([0-9]*\).*/\1/')
-if [ "$NODE_MAJOR" -lt 18 ]; then
-  curl -fsSL https://deb.nodesource.com/setup_20.x | bash - >/dev/null
+# MonoPanel's database module (better-sqlite3) needs Node.js 22+; on older Node it builds but crashes.
+NODE_NEED=22
+node_major() { node -v 2>/dev/null | sed 's/v\([0-9]*\).*/\1/' | grep -E '^[0-9]+$' || echo 0; }
+if [ "$(node_major)" -lt "$NODE_NEED" ]; then
+  # Ubuntu's own npm / libnode-dev packages conflict with NodeSource's nodejs (which bundles npm).
+  for p in npm libnode-dev; do dpkg -s "$p" >/dev/null 2>&1 && apt-get purge -y -qq "$p" >/dev/null 2>&1 || true; done
+  curl -fsSL https://deb.nodesource.com/setup_${NODE_NEED}.x | bash - >/dev/null
   apt-get install -y -qq nodejs >/dev/null
+  hash -r
 fi
+[ "$(node_major)" -ge "$NODE_NEED" ] || die "Node.js $NODE_NEED or newer is required, but $(command -v node) is $(node -v). Remove the old Node.js (nvm, snap or /usr/local) and run the installer again."
 ok "Node $(node -v)"
 
 step "Installing PHP ${PHP_VERSIONS}"
@@ -123,6 +129,8 @@ step "Configuring directories and TLS"
 mkdir -p $ETC/{ssl/domains,nginx,apps,htpasswd,php-bin,dkim/keys} $DATA $ACME/.well-known/acme-challenge $SHARE/pages \
   /var/log/nginx/mp /etc/bind/monopanel/zones /etc/postfix/monopanel /etc/dovecot/monopanel ${DATA}-uploads ${DATA}-incoming
 chmod 755 $ETC $ACME; chmod 700 $DATA $ETC/apps; chmod 711 ${DATA}-uploads ${DATA}-incoming
+# Until $ETC/installed is written at the very end, deploy/setup treat this server as "install not finished".
+date -u +%Y-%m-%dT%H:%M:%SZ > $ETC/install-started
 chown root:www-data $ETC/htpasswd; chmod 750 $ETC/htpasswd
 if [ ! -f $ETC/ssl/panel.crt ]; then
   openssl req -x509 -nodes -newkey rsa:2048 -days 3650 -subj "/CN=$HOST" -addext "subjectAltName=DNS:$HOST,IP:$SERVER_IP" \
@@ -508,12 +516,34 @@ if [ "$NESTED" != 1 ] && [ "${MP_NO_VPS:-0}" != 1 ]; then
     fi
   fi
   svc enable incus; svc start incus
-  if ! incus storage list -f csv 2>/dev/null | grep -q .; then
+  # Set up storage, network and the default profile one piece at a time. Each step is skipped when it
+  # already works and redone when an earlier (failed) attempt left it half-made, so re-running is safe.
+  INCUS_LOG=/var/log/monopanel-incus.log; : > $INCUS_LOG
+  inc_status() { incus query "/1.0/$1" 2>/dev/null | jq -r '.status // empty' 2>/dev/null || true; }
+  inc_has_dev() { incus profile device show default 2>/dev/null | grep -q "^$1:"; }
+  for i in 1 2 3 4 5 6 7 8 9 10; do incus info >/dev/null 2>&1 && break; sleep 2; done
+  s=$(inc_status storage-pools/default); if [ -n "$s" ] && [ "$s" != Created ]; then incus storage delete default >>$INCUS_LOG 2>&1 || true; fi
+  s=$(inc_status networks/incusbr0);     if [ -n "$s" ] && [ "$s" != Created ]; then incus network delete incusbr0 >>$INCUS_LOG 2>&1 || true; fi
+  if [ "$(inc_status storage-pools/default)" != Created ]; then
     FREE_GB=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
     POOL_GB="${MP_VPS_POOL_GB:-$(( FREE_GB * 40 / 100 ))}"; [ "$POOL_GB" -ge 15 ] || POOL_GB=15
-    incus admin init --auto --storage-backend btrfs --storage-create-loop "$POOL_GB" >/dev/null 2>&1 \
-      || incus admin init --auto >/dev/null 2>&1 || warn "incus admin init failed — run it manually to enable VPS"
-    ok "Incus storage pool ${POOL_GB} GB"
+    # Cloud kernels (AWS, Azure, GCP) often keep btrfs in the "extra" modules package.
+    modprobe btrfs 2>/dev/null || { apt-get install -y -qq "linux-modules-extra-$(uname -r)" >>$INCUS_LOG 2>&1 && modprobe btrfs 2>/dev/null; } || true
+    if incus storage create default btrfs size=${POOL_GB}GiB >>$INCUS_LOG 2>&1; then ok "Incus storage pool ${POOL_GB} GB (btrfs)"
+    elif { [ -z "$(inc_status storage-pools/default)" ] || incus storage delete default >>$INCUS_LOG 2>&1; } && incus storage create default dir >>$INCUS_LOG 2>&1; then ok "Incus storage pool (folder on the main disk — btrfs was not available)"
+    fi
+  fi
+  if [ "$(inc_status networks/incusbr0)" != Created ]; then
+    incus network create incusbr0 ipv4.address=auto ipv4.nat=true ipv6.address=none >>$INCUS_LOG 2>&1 || true
+  fi
+  inc_has_dev root || incus profile device add default root disk path=/ pool=default >>$INCUS_LOG 2>&1 || true
+  inc_has_dev eth0 || incus profile device add default eth0 nic network=incusbr0 name=eth0 >>$INCUS_LOG 2>&1 || true
+  if [ "$(inc_status storage-pools/default)" = Created ] && [ "$(inc_status networks/incusbr0)" = Created ] && inc_has_dev root && inc_has_dev eth0; then
+    ok "Incus storage, network and profile ready"
+  else
+    warn "Incus is not fully set up, so VPS hosting stays off for now (websites, email and the rest are not affected)."
+    { grep -iE 'error|fail' $INCUS_LOG | tail -3 | sed 's/^/    /'; } || true
+    warn "Details: $INCUS_LOG — re-running the installer retries this step."
   fi
   ufw allow in on incusbr0 >/dev/null 2>&1 || true
   ufw route allow in on incusbr0 >/dev/null 2>&1 || true
@@ -535,6 +565,8 @@ fi
 cd $MP_DIR
 if [ -f package-lock.json ]; then npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1 || npm install --omit=dev --no-audit --no-fund >/dev/null; else npm install --omit=dev --no-audit --no-fund >/dev/null; fi
 ok "Dependencies installed"
+bash scripts/check-native.sh --fix || die "MonoPanel's database/terminal modules do not run on Node $(node -v) (details above)."
+ok "Database and terminal modules work on Node $(node -v)"
 [ -f $ETC/panel.env ] || cat > $ETC/panel.env <<EOF
 PORT=$PANEL_PORT
 MP_HOST=127.0.0.1
@@ -640,6 +672,8 @@ if [ -n "$EMAIL" ] && [ "$(dig +short A "$HOST" @1.1.1.1 2>/dev/null | tail -1)"
     RENEWED_LINEAGE=/etc/letsencrypt/live/monopanel-hostname /etc/letsencrypt/renewal-hooks/deploy/monopanel.sh && ok "Trusted SSL for $HOST" || warn "Hostname SSL not issued yet (you can do it later in Server Settings)"
 fi
 
+# Marks a finished install: deploy/setup re-runs the full installer until this file exists.
+date -u +%Y-%m-%dT%H:%M:%SZ > $ETC/installed
 echo
 echo -e "${C_B}════════════════════════════════════════════════════════════${C_0}"
 echo -e "${C_OK}${C_B}  MonoPanel is installed${C_0}"

@@ -242,7 +242,15 @@ if ($LASTEXITCODE -ne 0) {
   if ($LASTEXITCODE -eq 0) { Good 'SSH key installed - no more password prompts.' } else { Warn 'Key login is not accepted by the server; you may be asked for the password a few more times.' }
 } else { Good "Connected to $Target" }
 
-$Existing = ((& ssh @SshOpts $Target 'test -f /opt/monopanel/server/index.js && echo MP_INSTALLED' 2>&1 | Out-String) -match 'MP_INSTALLED')
+# Finished install = the installer's marker file (or, for older installs, an enabled panel service).
+# A half-finished install (for example one that stopped with an error) is installed again from the start.
+$State = (& ssh @SshOpts $Target 'E=/etc/monopanel; if [ -f /opt/monopanel/server/index.js ] && [ -f $E/panel.env ] && { [ -f $E/installed ] || { [ ! -f $E/install-started ] && { systemctl is-enabled --quiet monopanel 2>/dev/null || curl -fsS --max-time 3 http://127.0.0.1:7080/api/meta >/dev/null 2>&1; }; }; }; then echo MP_INSTALLED; elif [ -d /opt/monopanel ] || [ -f $E/install-started ]; then echo MP_PARTIAL; fi' 2>&1 | Out-String)
+$Existing = ($State -match 'MP_INSTALLED')
+if ($State -match 'MP_PARTIAL') {
+  Write-Host ''
+  Warn 'An earlier MonoPanel install on this server did not finish.'
+  Info 'The full installer will run again and finish it (safe to repeat).'
+}
 if ($Existing) {
   Write-Host ''
   Warn 'MonoPanel is already installed on this server.'

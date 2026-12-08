@@ -61,7 +61,20 @@ async function apply(log, { target } = {}) {
   const lockAfter = fs.existsSync(path.join(DIR, 'package-lock.json')) ? fs.readFileSync(path.join(DIR, 'package-lock.json'), 'utf8') : '';
   if (lockBefore !== lockAfter || pkgBefore !== fs.readFileSync(path.join(DIR, 'package.json'), 'utf8') || !fs.existsSync(path.join(DIR, 'node_modules'))) {
     log('Dependencies changed — installing…');
-    await run('npm', [lockAfter ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: DIR, log, timeout: 1800000 });
+    try {
+      await run('npm', [lockAfter ? 'ci' : 'install', '--omit=dev', '--no-audit', '--no-fund'], { cwd: DIR, log, timeout: 1800000 });
+      // A Node.js / native-module mismatch crashes node on start instead of failing npm — test it now.
+      const check = path.join(DIR, 'scripts', 'check-native.sh');
+      if (fs.existsSync(check)) await run('bash', [check, '--fix'], { cwd: DIR, log, timeout: 900000 });
+    } catch (e) {
+      if (before && before !== after) {
+        log(`Dependencies failed — going back to ${before.slice(0, 7)} so the panel keeps running`);
+        await git(['reset', '--hard', before], { log });
+        await run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], { cwd: DIR, log, timeout: 1800000, allowFail: true });
+        settings.set('update_previous', '');
+      }
+      throw e;
+    }
   }
   if (fs.existsSync(path.join(DIR, 'scripts', 'post-update.sh'))) {
     log('Running scripts/post-update.sh');
