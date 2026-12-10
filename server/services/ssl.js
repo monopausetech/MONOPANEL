@@ -14,10 +14,24 @@ const ETC = config.etcDir;
 const resolver = new dns.promises.Resolver({ timeout: 4000, tries: 2 });
 resolver.setServers(['1.1.1.1', '8.8.8.8']);
 
+// Cloudflare's published IPv4 ranges (https://www.cloudflare.com/ips-v4). A proxied ("orange cloud") record
+// resolves to these instead of this server, but Let's Encrypt's HTTP check still reaches us through Cloudflare.
+const CF_V4 = ['173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
+  '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17', '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14',
+  '172.64.0.0/13', '131.0.72.0/22'];
+const ip2n = (ip) => ip.split('.').reduce((n, o) => n * 256 + (+o), 0);
+function isCloudflare(ip) {
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return false;
+  return CF_V4.some((c) => { const [net, bits] = c.split('/'); const size = 2 ** (32 - +bits); return Math.floor(ip2n(ip) / size) === Math.floor(ip2n(net) / size); });
+}
 async function pointsHere(name) {
   const ip = settings.get('server_ip');
-  try { const a = await resolver.resolve4(name); return { ok: a.includes(ip), records: a }; }
-  catch (e) { return { ok: false, records: [], error: e.code }; }
+  try {
+    const a = await resolver.resolve4(name);
+    if (a.includes(ip)) return { ok: true, records: a };
+    if (a.length && a.every(isCloudflare)) return { ok: true, records: a, cloudflare: true };
+    return { ok: false, records: a };
+  } catch (e) { return { ok: false, records: [], error: e.code }; }
 }
 
 async function certExpiry(file) {
@@ -34,7 +48,7 @@ async function issue(domainId, log = () => {}, { force = false } = {}) {
   const ok = [];
   for (const n of names) {
     const r = await pointsHere(n);
-    log(`${n}: ${r.records.length ? r.records.join(', ') : r.error || 'no A record'} ${r.ok ? '✓' : '✗'}`);
+    log(`${n}: ${r.records.length ? r.records.join(', ') : r.error || 'no A record'} ${r.ok ? '✓' : '✗'}${r.cloudflare ? ' (Cloudflare proxy)' : ''}`);
     if (r.ok || force) ok.push(n);
   }
   if (!ok.includes(d.domain)) {
@@ -138,4 +152,4 @@ async function installHostnameCert(log = () => {}) {
   log('Hostname certificate installed for panel, mail and FTP.');
 }
 
-module.exports = { issue, queueIssue, installCustom, removeCert, sweep, issueHostname, installHostnameCert, pointsHere };
+module.exports = { issue, queueIssue, installCustom, removeCert, sweep, issueHostname, installHostnameCert, pointsHere, isCloudflare };

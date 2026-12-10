@@ -10,7 +10,8 @@ const MAX_CONCURRENT = 3;
 const queue = [];
 let running = 0;
 
-db.prepare(`UPDATE jobs SET status = 'failed', error = 'Interrupted by panel restart', finished_at = ? WHERE status IN ('queued','running')`).run(now());
+// Only the panel process may do this: the CLI (MP_CLI=1) runs beside a live panel whose jobs are still running.
+if (!process.env.MP_CLI) db.prepare(`UPDATE jobs SET status = 'failed', error = 'Interrupted by panel restart', finished_at = ? WHERE status IN ('queued','running')`).run(now());
 
 const logFile = (id) => path.join(config.jobsDir, `${id}.log`);
 
@@ -52,6 +53,10 @@ async function execute(id, fn) {
 }
 
 function get(id) { return db.prepare('SELECT * FROM jobs WHERE id = ?').get(id); }
+// Resolves once nothing is queued or running in this process (the CLI waits for this before exiting).
+function idle() {
+  return new Promise((resolve) => { const t = setInterval(() => { if (!running && !queue.length) { clearInterval(t); resolve(); } }, 250); });
+}
 function readLog(id, offset = 0) {
   try {
     const buf = fs.readFileSync(logFile(id));
@@ -69,4 +74,4 @@ function prune(days = 30) {
   db.prepare(`DELETE FROM jobs WHERE created_at < datetime('now', ?)`).run(`-${days} days`);
 }
 
-module.exports = { create, get, readLog, list, prune };
+module.exports = { create, get, readLog, list, prune, idle };

@@ -5,17 +5,45 @@
 //   npm run admin -- disable-2fa <username>
 //   npm run admin -- set <setting> <value>
 //   npm run admin -- rebuild
-//   npm run admin -- provision <setup.json>   (used by setup.bat: relay, nameservers, accounts, mailboxes, databases)
+//   npm run admin -- provision <setup.json> [result.json]   (setup.bat / one-click scripts: see provision() below)
+//   npm run admin -- records <domain>          DNS records to add at an outside DNS host (e.g. Cloudflare)
+process.env.MP_CLI = '1';   // tells shared modules they run beside a live panel, not as the panel
 const db = require('./db');
 const auth = require('./lib/auth');
 const settings = require('./lib/settings');
 
-// Create everything described in a setup file (idempotent: existing items are skipped).
+// Stream a background job's log to the console until it finishes; returns 'success' or 'failed'.
+async function waitJob(id, indent = '    ') {
+  const jobs = require('./lib/jobs');
+  let off = 0;
+  const flush = () => {
+    const r = jobs.readLog(id, off);
+    if (r.log) { process.stdout.write(r.log.replace(/^(?=.)/gm, indent)); off = r.size; }
+  };
+  for (;;) {
+    flush();
+    const j = jobs.get(id);
+    if (j && (j.status === 'success' || j.status === 'failed')) { flush(); return j.status; }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+}
+
+// Create everything described in a setup file (idempotent: existing items are skipped, so it is safe to re-run).
 // { panel: { ns1, ns2, default_ui, accent_color }, relay: { host, port, user, pass },
+//   packages: [{ name, disk_mb, bandwidth_mb, max_domains, max_dbs, max_emails, max_ftp, max_vps, vps_cpu, vps_ram_mb, vps_disk_gb, shell }],
 //   accounts: [{ username, password, email, domain, package, mailboxes: [{ local, password, quotaMb }],
-//                databases: [{ name, user, password }] }] }
-async function provision(file) {
-  if (!file) throw new Error('Usage: provision <file.json>');
+//                databases: [{ name, user, password }],
+//                vps: [{ name, template, image, cpu, ramMb, diskGb }],          built now (waits, shows progress)
+//                sites: [{ domain, type: 'vps', vps: '<vps name>', port: 80 }] }], point a domain at a VPS
+//   ssl: { hostname: true, domains: ['example.com'] } }                        issue certificates now
+// The optional result file gets VPS names, SSH ports, root passwords and SSL results (root-only).
+async function provision(file, resultFile) {
+  if (!file) throw new Error('Usage: provision <file.json> [result.json]');
+  const jobs = require('./lib/jobs');
+  const vpsSvc = require('./services/vps');
+  const domainsSvc = require('./services/domains');
+  const sslSvc = require('./services/ssl');
+  const result = { accounts: {}, vps: {}, sites: {}, ssl: {}, hostnameSsl: null };
   const spec = JSON.parse(require('fs').readFileSync(file, 'utf8'));
   const accounts = require('./services/accounts');
   const email = require('./services/email');
@@ -23,6 +51,20 @@ async function provision(file) {
   const out = [];
   const say = (m) => { console.log(m); out.push(m); };
   const step = async (label, fn) => { try { const r = await fn(); say(`  ✔ ${label}${r ? ` — ${r}` : ''}`); return true; } catch (e) { say(`  ! ${label}: ${e.message}`); return false; } };
+  const PKG_COLS = ['disk_mb', 'bandwidth_mb', 'max_domains', 'max_dbs', 'max_emails', 'max_ftp', 'max_vps', 'vps_cpu', 'vps_ram_mb', 'vps_disk_gb', 'shell'];
+  for (const pk of spec.packages || []) {
+    const name = String(pk.name || '').trim();
+    if (!name) continue;
+    const cols = PKG_COLS.filter((c) => pk[c] !== undefined && Number.isFinite(+pk[c]));
+    const row = db.prepare('SELECT id FROM packages WHERE lower(name) = lower(?)').get(name);
+    if (row) {
+      if (cols.length) db.prepare(`UPDATE packages SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => +pk[c]), row.id);
+      say(`  ✔ Package ${name} updated`);
+    } else {
+      db.prepare(`INSERT INTO packages (name${cols.map((c) => `, ${c}`).join('')}) VALUES (?${cols.map(() => ', ?').join('')})`).run(name, ...cols.map((c) => +pk[c]));
+      say(`  ✔ Package ${name} created`);
+    }
+  }
   const p = spec.panel || {};
   for (const k of ['ns1', 'ns2', 'default_ui', 'accent_color']) if (p[k]) { settings.set(k, String(p[k])); say(`  ✔ ${k} = ${p[k]}`); }
   if (p.ns1 || p.ns2) await step('DNS zones updated for the new nameservers', async () => { await require('./services/dns').rewriteAll(); });
@@ -45,7 +87,9 @@ async function provision(file) {
       });
       if (!okAcc) continue;
       user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+      await jobs.idle();   // let the automatic SSL attempt for the new domain finish (certbot allows one run at a time)
     }
+    result.accounts[username] = { domain: a.domain || null };
     const main = db.prepare(`SELECT * FROM domains WHERE user_id = ? AND kind = 'main'`).get(user.id);
     for (const m of a.mailboxes || []) {
       if (!main) { say('  ! Mailboxes need a primary domain'); break; }
@@ -63,8 +107,92 @@ async function provision(file) {
         if (dbName && dbUser) await step(`All privileges for ${dbUser} on ${dbName}`, () => dbs.grant(user, dbUser, dbName, ['ALL']).then(() => ''));
       }
     }
+    for (const vs of a.vps || []) {
+      const label = String(vs.name || '').toLowerCase();
+      const name = `${user.linux_user}-${label}`.slice(0, 60);
+      let row = db.prepare('SELECT * FROM vps WHERE name = ?').get(name);
+      if (row && row.status !== 'ready') {
+        const mapped = db.prepare('SELECT COUNT(*) n FROM domains WHERE vps_id = ?').get(row.id).n;
+        if (mapped) { say(`  ! VPS ${name} is "${row.status}" and has domains pointing at it — fix it in the panel`); result.vps[label] = { name, error: row.status }; continue; }
+        say(`  • VPS ${name} was left "${row.status}" by an earlier run — building it again`);
+        await vpsSvc.destroy(row);
+        row = null;
+      }
+      if (row) {
+        say(`  • VPS ${name} already exists — kept`);
+        result.vps[label] = { name, id: row.id, sshPort: row.ssh_port, existing: true };
+        continue;
+      }
+      say(`  … Building VPS ${name}: ${vs.cpu || 1} CPU, ${vs.ramMb || 1024} MB RAM, ${vs.diskGb || 10} GB disk (5-15 minutes)`);
+      let r;
+      try {
+        r = await vpsSvc.create(user, { name: label, template: vs.template, image: vs.image, cpu: vs.cpu, ramMb: vs.ramMb, diskGb: vs.diskGb });
+      } catch (e) { say(`  ! VPS ${name}: ${e.message}`); result.vps[label] = { name, error: e.message }; continue; }
+      const st = await waitJob(r.jobId);
+      row = db.prepare('SELECT * FROM vps WHERE id = ?').get(r.id);
+      if (st !== 'success' || !row || row.status !== 'ready') {
+        const err = (jobs.get(r.jobId) || {}).error || 'build failed';
+        say(`  ! VPS ${name} could not be built: ${err}`);
+        result.vps[label] = { name, error: err };
+        continue;
+      }
+      say(`  ✔ VPS ${name} ready — SSH port ${row.ssh_port}`);
+      result.vps[label] = { name, id: row.id, sshPort: row.ssh_port, rootPassword: r.rootPassword };
+    }
+    for (const site of a.sites || []) {
+      const dname = String(site.domain || '').toLowerCase();
+      const d = db.prepare('SELECT * FROM domains WHERE domain = ? AND user_id = ?').get(dname, user.id);
+      if (!d) { say(`  ! ${dname} is not a domain of ${username}`); result.sites[dname] = 'missing'; continue; }
+      if (site.type !== 'vps') continue;
+      const vrow = db.prepare('SELECT * FROM vps WHERE name = ?').get(`${user.linux_user}-${String(site.vps || '').toLowerCase()}`);
+      if (!vrow || vrow.status !== 'ready') { say(`  ! ${dname}: VPS ${site.vps} is not ready, so the domain was not pointed at it`); result.sites[dname] = 'vps not ready'; continue; }
+      const port = +site.port || 80;
+      if (d.type === 'vps' && d.vps_id === vrow.id && d.vps_port === port && d.local_port) { say(`  • ${dname} already points to VPS ${vrow.name}`); result.sites[dname] = 'ok'; continue; }
+      const okSite = await step(`${dname} → VPS ${vrow.name} (port ${port})`, () => domainsSvc.update(user, d, { type: 'vps', vpsId: vrow.id, vpsPort: port }).then(() => ''));
+      result.sites[dname] = okSite ? 'ok' : 'failed';
+    }
   }
+  const sslSpec = spec.ssl || {};
+  await jobs.idle();
+  if (sslSpec.hostname) {
+    const host = settings.get('hostname');
+    if (require('fs').existsSync('/etc/letsencrypt/live/monopanel-hostname/fullchain.pem')) {
+      say(`  • SSL for ${host} already installed`); result.hostnameSsl = 'ok';
+    } else {
+      try { await sslSvc.issueHostname((m) => console.log(`    ${m}`)); say(`  ✔ SSL for ${host} (panel, mail, FTP)`); result.hostnameSsl = 'ok'; }
+      catch (e) { say(`  ! SSL for ${host}: ${e.message}`); result.hostnameSsl = e.message; }
+    }
+  }
+  for (const name of sslSpec.domains || []) {
+    const d = db.prepare('SELECT * FROM domains WHERE domain = ?').get(String(name).toLowerCase());
+    if (!d) { result.ssl[name] = 'domain missing'; continue; }
+    if (d.ssl) { say(`  • SSL for ${name} already installed`); result.ssl[name] = 'ok'; continue; }
+    try { await sslSvc.issue(d.id, (m) => console.log(`    ${m}`)); say(`  ✔ SSL for ${name}`); result.ssl[name] = 'ok'; }
+    catch (e) { say(`  ! SSL for ${name}: ${e.message}`); result.ssl[name] = e.message; }
+  }
+  if (resultFile) require('fs').writeFileSync(resultFile, JSON.stringify(result, null, 2), { mode: 0o600 });
   return out;
+}
+
+// DNS records for a domain hosted here, for adding at an outside DNS host such as Cloudflare.
+function records(domain) {
+  if (!domain) throw new Error('Usage: records <domain>');
+  domain = String(domain).toLowerCase();
+  if (!db.prepare('SELECT 1 FROM domains WHERE domain = ?').get(domain)) throw new Error(`${domain} is not hosted on this server`);
+  const ns = [settings.get('ns1'), settings.get('ns2')];
+  const fq = (n) => (n === '@' ? domain : `${n}.${domain}`);
+  const strip = (val) => String(val).replace(/\.$/, '');
+  const rows = require('./services/dns').defaultRecords(domain)
+    .filter((r) => r.type !== 'NS' && !(r.type === 'A' && ns.includes(fq(r.name))))
+    .map((r) => {
+      const name = fq(r.name);
+      const web = (r.type === 'A' || r.type === 'CNAME') && (r.name === '@' || r.name === 'www');
+      const proxy = r.type === 'A' || r.type === 'CNAME' ? (web ? 'DNS only (may proxy after SSL works)' : 'DNS only') : '';
+      return { type: r.type, name, content: strip(r.value), priority: r.priority, proxy };
+    });
+  for (const r of rows) {
+    console.log(`  ${r.type.padEnd(6)} ${r.name.padEnd(34)} ${r.type === 'MX' ? `${r.content}  (priority ${r.priority || 0})` : r.content}${r.proxy ? `   [${r.proxy}]` : ''}`);
+  }
 }
 
 (async () => {
@@ -98,10 +226,14 @@ async function provision(file) {
       await require('./services/ftp').sync();
       console.log('Rebuilt web, mail, DNS and FTP configuration.');
     } else if (cmd === 'provision') {
-      await provision(a);
+      await provision(a, b);
+    } else if (cmd === 'records') {
+      records(a);
     } else {
-      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision');
+      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records');
     }
+    // Background jobs started by this command (e.g. AutoSSL) run in this process: let them finish first.
+    if (require.cache[require.resolve('./lib/jobs')]) await require('./lib/jobs').idle();
     process.exit(0);
   } catch (e) { console.error('Error:', e.message); process.exit(1); }
 })();
