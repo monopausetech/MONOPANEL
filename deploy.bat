@@ -59,7 +59,14 @@ echo.
 echo   The panel hostname is the address you will open the panel on, for example
 echo   panel.yourdomain.com. Point its DNS A record to %VPS_HOST% (it can be done later).
 set /p "PANEL_HOST=  Panel hostname [%PANEL_HOST%]: "
+set "BADEMAIL="
+:ask_email
 set /p "ADMIN_EMAIL=  Your email (for free SSL + admin contact) [%ADMIN_EMAIL%]: "
+if defined ADMIN_EMAIL if "!ADMIN_EMAIL:@=!"=="!ADMIN_EMAIL!" (
+  echo   That is not an email address. Example: admin@yourdomain.com
+  set "ADMIN_EMAIL="
+  goto :ask_email
+)
 set /p "ADMIN_USER=  First administrator username [%ADMIN_USER%]: "
 set /p "ENABLE_VPS=  Enable VPS hosting (Incus) on this server? Y/N [%ENABLE_VPS%]: "
 set /p "BRANCH=  GitHub branch to deploy [%BRANCH%]: "
@@ -81,6 +88,13 @@ if /i "%ACTION%"=="setup" set "ACTION="
 :: ---------------------------------------------------------------------------
 :load
 for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%CFG%") do set "%%a=%%b"
+:: Tidy hand-edited values: Y/N is the first letter only; an email needs an @.
+if defined ENABLE_VPS set "ENABLE_VPS=!ENABLE_VPS:~0,1!"
+set "BADEMAIL="
+if defined ADMIN_EMAIL if "!ADMIN_EMAIL:@=!"=="!ADMIN_EMAIL!" (
+  set "BADEMAIL=!ADMIN_EMAIL!"
+  set "ADMIN_EMAIL="
+)
 if not defined VPS_PORT set "VPS_PORT=22"
 if not defined VPS_USER set "VPS_USER=root"
 if not defined BRANCH set "BRANCH=main"
@@ -111,6 +125,11 @@ echo  ============================================================
 echo   MonoPanel deploy   !TARGET!  port !VPS_PORT!
 echo   Panel: !PANEL_HOST!     Branch: !BRANCH!
 echo  ============================================================
+if defined BADEMAIL (
+  echo.
+  echo   [X] ADMIN_EMAIL=!BADEMAIL! in deploy.cfg is not an email address, so it is not used.
+  echo       Press S to fix it - example: admin@yourdomain.com
+)
 echo.
 echo    1  Deploy now  (install if new, otherwise update)
 echo    2  Full install / repair
@@ -145,6 +164,7 @@ exit /b 0
 if /i "!MODE!"=="auto"   call :pushfirst
 if /i "!MODE!"=="update" call :pushfirst
 echo.
+if defined BADEMAIL echo  [X] ADMIN_EMAIL in deploy.cfg is not an email address - continuing without it ^(no free SSL for the hostname yet^).
 echo  ==^> Connecting to !TARGET! (mode: !MODE!) ...
 echo      If asked, type the SSH password for !VPS_USER! (nothing shows while typing).
 echo.

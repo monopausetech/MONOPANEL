@@ -208,7 +208,7 @@ if ($Acct) {
 }
 Write-Host ''
 Warn 'On a fresh server this installs Nginx, Apache, PHP, MariaDB, mail, DNS, FTP, firewall and more.'
-if (-not (AskYes 'Start now?' $true)) { Info 'Nothing was changed. Your answers are saved in setup.cfg.'; exit 0 }
+if (-not (AskYes 'Start now?' $true)) { Info 'Nothing was changed. Your answers are saved in setup.cfg.'; Read-Host '  Press Enter to close' | Out-Null; exit 0 }
 
 $Target = "$VpsUser@$VpsHost"
 $SshOpts = @('-p', $VpsPort, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ServerAliveInterval=30', '-o', 'ServerAliveCountMax=10')

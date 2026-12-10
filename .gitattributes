@@ -1,5 +1,7 @@
-*.bat text eol=crlf
-*.cmd text eol=crlf
+# Windows scripts are stored with CRLF as-is, so a raw download from GitHub works too
+# (cmd.exe misreads labels and gotos in .bat files that have LF line endings).
+*.bat -text
+*.cmd -text
+*.ps1 -text
 *.sh text eol=lf
 install.sh text eol=lf
-*.ps1 text eol=crlf

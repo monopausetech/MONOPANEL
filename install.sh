@@ -67,6 +67,10 @@ if [[ "$HOST" != *.* ]] && [ "${MP_NONINTERACTIVE:-0}" != 1 ] && [ -t 0 ]; then
 fi
 [[ "$HOST" == *.* ]] || HOST="server.$(echo "$SERVER_IP" | tr . -).nip.io"
 EMAIL="${MP_EMAIL:-}"
+if [ -n "$EMAIL" ] && ! [[ "$EMAIL" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[A-Za-z]{2,}$ ]]; then
+  warn "MP_EMAIL=$EMAIL is not an email address — continuing without it (free SSL for the hostname needs one)."
+  EMAIL=""
+fi
 hostnamectl set-hostname "$HOST" 2>/dev/null || hostname "$HOST" || true
 grep -q " $HOST" /etc/hosts || echo "127.0.1.1 $HOST ${HOST%%.*}" >> /etc/hosts
 ok "Hostname $HOST, public IP $SERVER_IP"
