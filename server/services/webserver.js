@@ -103,7 +103,7 @@ function sslPaths(d) {
 }
 function upstreamFor(d) {
   if (d.type === 'node' || d.type === 'python') return `http://127.0.0.1:${d.app_port}`;
-  if (d.type === 'vps') return `http://127.0.0.1:${d.local_port}`;
+  if (d.type === 'vps') return d.local_port ? `http://127.0.0.1:${d.local_port}` : null;   // port is set by vps.mapDomain right after
   if (d.type === 'proxy') return d.proxy_target.replace(/\/$/, '');
   if ((d.type === 'php' || d.type === 'laravel') && d.htaccess) return `http://127.0.0.1:${config.apachePort}`;
   return null;
@@ -150,6 +150,8 @@ function siteBody(d, user, privacy, redirects) {
     return L.join('\n');
   }
   const upstream = upstreamFor(d);
+  // A VPS site whose forward port is not assigned yet (it is, moments later, by vps.mapDomain).
+  if (d.type === 'vps' && !upstream) { L.push('    location / { return 503; }'); return L.join('\n'); }
   const isPhp = (d.type === 'php' || d.type === 'laravel') && !d.htaccess;
   if (d.doc_root && d.type !== 'proxy' && d.type !== 'vps') L.push(`    root ${d.doc_root};`);
   const hl = JSON.parse(user.hotlink || '{}');
