@@ -81,6 +81,7 @@ const bandwidth = require('./lib/bandwidth');
 every(60 * 1000, bandwidth.collect, 15000);
 every(30 * 60 * 1000, () => require('./services/accounts').refreshUsage(), 60000);
 every(12 * 3600 * 1000, () => require('./services/ssl').sweep(), 5 * 60000);
+every(10 * 60000, () => require('./services/ssl').autoSsl(), 2 * 60000);   // SSL appears by itself once DNS points here
 every(5 * 60 * 1000, () => require('./services/backups').scheduledTick(), 60000);
 every(6 * 3600 * 1000, () => require('./services/updater').autoTick(), 30 * 60000);
 every(5 * 60 * 1000, () => require('./services/mailextras').autoresponderTick(), 20000);

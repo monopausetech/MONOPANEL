@@ -239,7 +239,7 @@ server {
     server_name _;
     location ^~ /.well-known/acme-challenge/ { root $ACME; default_type text/plain; }
     location = /webmail { return 302 https://\$host:2096/; }
-    location / { return 404; }
+    location / { root $SHARE/pages; try_files /index.html =404; }
 }
 server {
     listen 443 ssl http2 default_server;
@@ -247,7 +247,8 @@ server {
     server_name _;
     ssl_certificate $ETC/ssl/panel.crt;
     ssl_certificate_key $ETC/ssl/panel.key;
-    return 444;
+    location ^~ /.well-known/acme-challenge/ { root $ACME; default_type text/plain; }
+    location / { root $SHARE/pages; try_files /index.html =404; }
 }
 server {
     listen 2083 ssl http2;

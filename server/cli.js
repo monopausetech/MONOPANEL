@@ -36,6 +36,7 @@ async function waitJob(id, indent = '    ') {
 //                vps: [{ name, template, image, cpu, ramMb, diskGb }],          built now (waits, shows progress)
 //                sites: [{ domain, type: 'vps', vps: '<vps name>', port: 80, create: true }] }],
 //                       point a domain at a VPS (create: add the domain to the account first if it is not there)
+//                or { domain, type: 'redirect', to: 'https://main.example', create: true }   301 to another address
 //   mailboxes may name a domain of the account: { local, password, domain }
 //   ssl: { hostname: true, domains: ['example.com'] } }                        issue certificates now
 // The optional result file gets VPS names, SSH ports, root passwords and SSL results (root-only).
@@ -150,6 +151,24 @@ async function provision(file, resultFile) {
     }
     for (const site of a.sites || []) {
       const dname = String(site.domain || '').toLowerCase();
+      if (site.type === 'redirect') {
+        // a second name for a site: the domain (and www) answers with a 301 to `to`, keeping the path
+        const to = String(site.to || '').trim();
+        const d = db.prepare('SELECT * FROM domains WHERE domain = ? AND user_id = ?').get(dname, user.id);
+        const fields = { type: 'redirect', redirectUrl: to, redirectCode: 301, redirectKeepPath: true };
+        let okR;
+        if (!d) {
+          if (!site.create) { say(`  ! ${dname} is not a domain of ${username}`); result.sites[dname] = 'missing'; continue; }
+          if (db.prepare('SELECT 1 FROM domains WHERE domain = ?').get(dname)) { say(`  ! ${dname} already belongs to another account on this server`); result.sites[dname] = 'taken'; continue; }
+          okR = await step(`Domain ${dname} added to ${username}, redirecting to ${to}`, () => domainsSvc.create(user, { domain: dname, kind: 'addon', ...fields }).then(() => ''));
+        } else if (d.type === 'redirect' && String(d.redirect_url || '').replace(/\/$/, '') === to.replace(/\/$/, '')) {
+          say(`  • ${dname} already redirects to ${to}`); okR = true;
+        } else {
+          okR = await step(`${dname} now redirects to ${to}`, () => domainsSvc.update(user, d, fields).then(() => ''));
+        }
+        result.sites[dname] = okR ? 'ok' : 'failed';
+        continue;
+      }
       if (site.type !== 'vps') continue;
       const d = db.prepare('SELECT * FROM domains WHERE domain = ? AND user_id = ?').get(dname, user.id);
       const vrow = db.prepare('SELECT * FROM vps WHERE name = ?').get(`${user.linux_user}-${String(site.vps || '').toLowerCase()}`);

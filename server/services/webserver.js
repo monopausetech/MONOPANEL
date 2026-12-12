@@ -356,6 +356,22 @@ async function apr1(password) {
   return r.stdout.trim();
 }
 
+// Shown at https://<hostname>/ and for any name that is not a website here. Links are built from the
+// address the visitor used, so it works for the hostname and the bare IP alike.
+const LANDING = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MonoPanel</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f5f6f8;color:#1c2330}
+main{width:min(440px,92vw);background:#fff;border:1px solid #e3e6eb;border-radius:14px;padding:30px;box-shadow:0 8px 30px rgba(20,30,50,.06)}
+h1{margin:0 0 4px;font-size:22px}p{margin:0 0 20px;color:#5c6575}
+a{display:block;text-decoration:none;color:inherit;border:1px solid #e3e6eb;border-radius:10px;padding:14px 16px;margin-top:10px}
+a:hover{border-color:#f26b1d}b{display:block}span{color:#6b7380;font-size:14px}
+</style></head><body><main><h1>MonoPanel</h1><p>Sign in to:</p>
+<a id="cp" href="#"><b>cPanel</b><span>Websites, email, files and databases</span></a>
+<a id="whm" href="#"><b>WHM</b><span>Server administration</span></a>
+<a id="wm" href="#"><b>Webmail</b><span>Read and send email</span></a>
+</main><script>var h=location.hostname;document.getElementById('cp').href='https://'+h+':2083/';document.getElementById('whm').href='https://'+h+':2087/';document.getElementById('wm').href='https://'+h+':2096/';</script></body></html>
+`;
+
 // Global nginx pieces every MonoPanel vhost relies on. Written at panel start-up (idempotent).
 async function ensureGlobal() {
   mkdirp(config.nginxLogDir, 0o755);
@@ -377,7 +393,18 @@ add_header Strict-Transport-Security "max-age=31536000" always;
 `;
   const page = `<!doctype html><html><head><meta charset="utf-8"><title>Account Suspended</title><style>body{font-family:system-ui,sans-serif;background:#f4f6f9;color:#333;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}div{text-align:center}h1{font-weight:600}</style></head><body><div><h1>This Account Has Been Suspended</h1><p>Please contact the site owner or hosting provider.</p></div></body></html>`;
   writeFile('/usr/share/monopanel/pages/suspended.html', page);
+  writeFile('/usr/share/monopanel/pages/index.html', LANDING);
   const changes = [];
+  // Older installs closed https://<hostname>/ (return 444 — browsers show ERR_HTTP2_PROTOCOL_ERROR) and gave
+  // http://<hostname>/ a 404. Both now show the landing page with links to cPanel, WHM and Webmail.
+  const site = '/etc/nginx/sites-available/monopanel.conf';
+  const cur = readFile(site);
+  if (cur) {
+    const next = cur
+      .replace('    location / { return 404; }', `    location / { root /usr/share/monopanel/pages; try_files /index.html =404; }`)
+      .replace('    return 444;', `    location ^~ /.well-known/acme-challenge/ { root ${config.acmeRoot}; default_type text/plain; }\n    location / { root /usr/share/monopanel/pages; try_files /index.html =404; }`);
+    if (next !== cur) changes.push({ file: site, content: next });
+  }
   if (readFile('/etc/nginx/conf.d/monopanel.conf') !== conf) changes.push({ file: '/etc/nginx/conf.d/monopanel.conf', content: conf });
   if (readFile(`${ETC}/nginx/ssl-params.conf`) !== sslParams) changes.push({ file: `${ETC}/nginx/ssl-params.conf`, content: sslParams });
   if (changes.length && exists('/etc/nginx/nginx.conf')) await applyFiles(changes, { nginx: true });

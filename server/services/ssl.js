@@ -126,14 +126,40 @@ async function sweep() {
     const exp = await certExpiry(file);
     if (exp) db.prepare('UPDATE domains SET ssl_expires = ? WHERE id = ?').run(exp, d.id);
   }
-  if (!settings.bool('autossl')) return;
-  const due = db.prepare(`SELECT d.* FROM domains d JOIN users u ON u.id = d.user_id WHERE d.ssl = 0 AND d.kind != 'alias' AND u.status = 'active'
-    AND (d.ssl_last_attempt IS NULL OR d.ssl_last_attempt < datetime('now','-1 day'))`).all();
-  for (const d of due) {
-    const r = await pointsHere(d.domain);
-    if (r.ok) queueIssue({ role: 'user', id: d.user_id }, d.id, { quiet: true });
-    else db.prepare('UPDATE domains SET ssl_last_attempt = ? WHERE id = ?').run(now(), d.id);
-  }
+  await autoSsl();
+}
+
+// AutoSSL for certificates still missing — runs every 10 minutes, so SSL appears by itself soon after DNS is set.
+// A domain whose DNS is not ready costs only a DNS lookup each time; a failed certbot run waits an hour
+// (Let's Encrypt limits failed attempts). The server hostname (panel, mail, FTP) is included.
+let autoBusy = false;
+async function autoSsl() {
+  if (autoBusy || !settings.bool('autossl')) return;
+  autoBusy = true;
+  try {
+    const due = db.prepare(`SELECT d.* FROM domains d JOIN users u ON u.id = d.user_id WHERE d.ssl = 0 AND d.kind != 'alias' AND u.status = 'active'
+      AND (d.ssl_last_attempt IS NULL
+           OR (d.ssl_error LIKE 'Waiting for DNS%' AND d.ssl_last_attempt < datetime('now','-10 minutes'))
+           OR d.ssl_last_attempt < datetime('now','-1 hour'))`).all();
+    for (const d of due) {
+      const r = await pointsHere(d.domain);
+      if (r.ok) {
+        db.prepare('UPDATE domains SET ssl_last_attempt = ? WHERE id = ?').run(now(), d.id);   // no second queueing while it waits
+        queueIssue({ role: 'user', id: d.user_id }, d.id, { quiet: true });
+      } else {
+        db.prepare('UPDATE domains SET ssl_last_attempt = ?, ssl_error = ? WHERE id = ?')
+          .run(now(), `Waiting for DNS: ${d.domain} must point to ${settings.get('server_ip')}`, d.id);
+      }
+    }
+    const host = settings.get('hostname');
+    if (host && !exists('/etc/letsencrypt/live/monopanel-hostname/fullchain.pem')) {
+      const last = Date.parse(settings.get('hostname_ssl_attempt') || '') || 0;
+      if (Date.now() - last > 3600e3 && (await pointsHere(host)).ok) {
+        settings.set('hostname_ssl_attempt', new Date().toISOString());
+        jobs.create({ userId: null, type: 'autossl', title: `AutoSSL: ${host}` }, ({ log }) => issueHostname(log));
+      }
+    }
+  } finally { autoBusy = false; }
 }
 
 // Certificate for the server hostname (panel ports, mail, FTP).
@@ -157,4 +183,4 @@ async function installHostnameCert(log = () => {}) {
   log('Hostname certificate installed for panel, mail and FTP.');
 }
 
-module.exports = { issue, queueIssue, installCustom, removeCert, sweep, issueHostname, installHostnameCert, pointsHere, isCloudflare };
+module.exports = { issue, queueIssue, installCustom, removeCert, sweep, autoSsl, issueHostname, installHostnameCert, pointsHere, isCloudflare };
