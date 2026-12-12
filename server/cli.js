@@ -34,7 +34,9 @@ async function waitJob(id, indent = '    ') {
 //   accounts: [{ username, password, email, domain, package, mailboxes: [{ local, password, quotaMb }],
 //                databases: [{ name, user, password }],
 //                vps: [{ name, template, image, cpu, ramMb, diskGb }],          built now (waits, shows progress)
-//                sites: [{ domain, type: 'vps', vps: '<vps name>', port: 80 }] }], point a domain at a VPS
+//                sites: [{ domain, type: 'vps', vps: '<vps name>', port: 80, create: true }] }],
+//                       point a domain at a VPS (create: add the domain to the account first if it is not there)
+//   mailboxes may name a domain of the account: { local, password, domain }
 //   ssl: { hostname: true, domains: ['example.com'] } }                        issue certificates now
 // The optional result file gets VPS names, SSH ports, root passwords and SSL results (root-only).
 async function provision(file, resultFile) {
@@ -91,11 +93,18 @@ async function provision(file, resultFile) {
     }
     result.accounts[username] = { domain: a.domain || null };
     const main = db.prepare(`SELECT * FROM domains WHERE user_id = ? AND kind = 'main'`).get(user.id);
+    const laterBoxes = [];
+    // A mailbox on the account's main domain, or on the domain it names (m.domain).
+    const mailbox = async (m) => {
+      const md = m.domain ? db.prepare('SELECT * FROM domains WHERE domain = ? AND user_id = ?').get(String(m.domain).toLowerCase(), user.id) : main;
+      if (!md) { say(`  ! Mailbox ${m.local}@${m.domain || '?'}: that domain is not in ${username}`); return; }
+      const exists = db.prepare('SELECT 1 FROM email_accounts WHERE domain_id = ? AND local = ?').get(md.id, String(m.local).toLowerCase());
+      if (exists) { say(`  • Mailbox ${m.local}@${md.domain} already exists — kept`); return; }
+      await step(`Mailbox ${m.local}@${md.domain}`, () => email.create(user, { domainId: md.id, local: m.local, password: m.password, quotaMb: m.quotaMb || 0 }).then(() => ''));
+    };
     for (const m of a.mailboxes || []) {
-      if (!main) { say('  ! Mailboxes need a primary domain'); break; }
-      const exists = db.prepare('SELECT 1 FROM email_accounts WHERE domain_id = ? AND local = ?').get(main.id, String(m.local).toLowerCase());
-      if (exists) { say(`  • Mailbox ${m.local}@${main.domain} already exists — kept`); continue; }
-      await step(`Mailbox ${m.local}@${main.domain}`, () => email.create(user, { domainId: main.id, local: m.local, password: m.password, quotaMb: m.quotaMb || 0 }).then(() => ''));
+      if (m.domain && !db.prepare('SELECT 1 FROM domains WHERE domain = ? AND user_id = ?').get(String(m.domain).toLowerCase(), user.id)) { laterBoxes.push(m); continue; }
+      await mailbox(m);
     }
     for (const d of a.databases || []) {
       let dbName = `${user.username}_${d.name}`, dbUser = d.user ? `${user.username}_${d.user}` : null;
@@ -141,16 +150,24 @@ async function provision(file, resultFile) {
     }
     for (const site of a.sites || []) {
       const dname = String(site.domain || '').toLowerCase();
-      const d = db.prepare('SELECT * FROM domains WHERE domain = ? AND user_id = ?').get(dname, user.id);
-      if (!d) { say(`  ! ${dname} is not a domain of ${username}`); result.sites[dname] = 'missing'; continue; }
       if (site.type !== 'vps') continue;
+      const d = db.prepare('SELECT * FROM domains WHERE domain = ? AND user_id = ?').get(dname, user.id);
       const vrow = db.prepare('SELECT * FROM vps WHERE name = ?').get(`${user.linux_user}-${String(site.vps || '').toLowerCase()}`);
       if (!vrow || vrow.status !== 'ready') { say(`  ! ${dname}: VPS ${site.vps} is not ready, so the domain was not pointed at it`); result.sites[dname] = 'vps not ready'; continue; }
       const port = +site.port || 80;
+      if (!d) {
+        if (!site.create) { say(`  ! ${dname} is not a domain of ${username}`); result.sites[dname] = 'missing'; continue; }
+        if (db.prepare('SELECT 1 FROM domains WHERE domain = ?').get(dname)) { say(`  ! ${dname} already belongs to another account on this server`); result.sites[dname] = 'taken'; continue; }
+        const okNew = await step(`Domain ${dname} added to ${username}, pointing to VPS ${vrow.name} (port ${port})`,
+          () => domainsSvc.create(user, { domain: dname, kind: 'addon', type: 'vps', vpsId: vrow.id, vpsPort: port }).then(() => ''));
+        result.sites[dname] = okNew ? 'ok' : 'failed';
+        continue;
+      }
       if (d.type === 'vps' && d.vps_id === vrow.id && d.vps_port === port && d.local_port) { say(`  • ${dname} already points to VPS ${vrow.name}`); result.sites[dname] = 'ok'; continue; }
       const okSite = await step(`${dname} → VPS ${vrow.name} (port ${port})`, () => domainsSvc.update(user, d, { type: 'vps', vpsId: vrow.id, vpsPort: port }).then(() => ''));
       result.sites[dname] = okSite ? 'ok' : 'failed';
     }
+    for (const m of laterBoxes) await mailbox(m);
   }
   const sslSpec = spec.ssl || {};
   await jobs.idle();
