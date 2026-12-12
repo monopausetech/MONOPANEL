@@ -24,6 +24,11 @@ function isCloudflare(ip) {
   if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return false;
   return CF_V4.some((c) => { const [net, bits] = c.split('/'); const size = 2 ** (32 - +bits); return Math.floor(ip2n(ip) / size) === Math.floor(ip2n(net) / size); });
 }
+// The saved contact email, or '' when it is not a valid address (Let's Encrypt rejects the whole request then).
+function acmeEmail() {
+  const e = String(settings.get('acme_email') || '').trim();
+  return /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(e) ? e : '';
+}
 async function pointsHere(name) {
   const ip = settings.get('server_ip');
   try {
@@ -56,7 +61,7 @@ async function issue(domainId, log = () => {}, { force = false } = {}) {
     db.prepare('UPDATE domains SET ssl_error = ? WHERE id = ?').run(msg, d.id);
     bad(msg);
   }
-  const email = settings.get('acme_email');
+  const email = acmeEmail();
   const args = ['certonly', '--webroot', '-w', config.acmeRoot, '--cert-name', d.domain, '--non-interactive', '--agree-tos',
     '--keep-until-expiring', '--expand', ...(email ? ['-m', email] : ['--register-unsafely-without-email']), ...ok.flatMap((n) => ['-d', n])];
   log(`Requesting certificate for: ${ok.join(', ')}`);
@@ -137,7 +142,7 @@ async function issueHostname(log) {
   const r = await pointsHere(host);
   log(`${host}: ${r.records.join(', ') || 'no A record'}`);
   if (!r.ok) bad(`${host} must point to ${settings.get('server_ip')} before a certificate can be issued`);
-  const email = settings.get('acme_email');
+  const email = acmeEmail();
   await run('certbot', ['certonly', '--webroot', '-w', config.acmeRoot, '--cert-name', 'monopanel-hostname', '--non-interactive', '--agree-tos',
     '--keep-until-expiring', ...(email ? ['-m', email] : ['--register-unsafely-without-email']), '-d', host], { log, timeout: 300000 });
   await installHostnameCert(log);
