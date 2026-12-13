@@ -95,6 +95,7 @@ async function create({ username, password, email, packageId, domain, phpVersion
     e.message = `Account created but main domain setup failed: ${e.message}`;
     throw e;
   }
+  setTimeout(() => refreshUsage(id).catch(() => {}), 3000).unref();   // show real disk use shortly after creation
   return getUser(id);
 }
 
@@ -170,12 +171,34 @@ async function terminate(user, log = () => {}) {
   log('Account removed');
 }
 
-async function refreshUsage() {
-  for (const u of db.prepare(`SELECT * FROM users WHERE role = 'user' AND linux_user IS NOT NULL`).all()) {
-    const r = await run('du', ['-sb', home(u.linux_user)], { allowFail: true, timeout: 300000 });
-    let bytes = parseInt(r.stdout, 10) || 0;
+// Extra folders counted in an account's disk use (absolute paths, e.g. an app installed in /var/www).
+function usagePaths(u) {
+  try { return JSON.parse(u.usage_paths || '[]').filter((p) => typeof p === 'string' && /^\/[^\0]+$/.test(p) && !p.includes('..')); } catch (_) { return []; }
+}
+function setUsagePaths(userId, paths) {
+  const clean = [...new Set((paths || []).map((p) => String(p).trim().replace(/\/+$/, '')).filter((p) => /^\/[^\0]+$/.test(p) && !p.includes('..')))];
+  db.prepare('UPDATE users SET usage_paths = ? WHERE id = ?').run(JSON.stringify(clean), userId);
+  return clean;
+}
+
+// Disk use = home folder (sites, mail, files) + extra folders + databases + the disks of the account's VPSes.
+// Stored in MB with 2 decimals, so small sites show their real size instead of 0.
+async function refreshUsage(onlyId) {
+  const users = db.prepare(`SELECT * FROM users WHERE role = 'user' AND linux_user IS NOT NULL${onlyId ? ' AND id = ?' : ''}`).all(...(onlyId ? [onlyId] : []));
+  if (!users.length) return;
+  const vpsRows = db.prepare('SELECT user_id, name FROM vps').all();
+  let vpsDisk = {};
+  if (vpsRows.length) { try { vpsDisk = await lazy('vps').diskByName(); } catch (_) { vpsDisk = {}; } }
+  for (const u of users) {
+    let bytes = 0;
+    for (const dir of [home(u.linux_user), ...usagePaths(u)]) {
+      if (!fs.existsSync(dir)) continue;
+      const r = await run('du', ['-sb', dir], { allowFail: true, timeout: 300000 });
+      bytes += parseInt(r.stdout, 10) || 0;
+    }
     try { bytes += await lazy('databases').totalSize(u); } catch (_) {}
-    db.prepare('UPDATE users SET disk_used_mb = ? WHERE id = ?').run(Math.round(bytes / 1048576), u.id);
+    for (const s of vpsRows) if (s.user_id === u.id) bytes += Number(vpsDisk[s.name]) || 0;
+    db.prepare('UPDATE users SET disk_used_mb = ? WHERE id = ?').run(Math.round(bytes / 10485.76) / 100, u.id);
   }
 }
 
@@ -219,6 +242,6 @@ function publicUser(u) {
 
 module.exports = {
   FEATURES, disabledFeatures, featureOn,
-  create, getUser, byUsername, setPassword, changePackage, suspend, unsuspend, terminate, refreshUsage, summary,
+  create, getUser, byUsername, setPassword, changePackage, suspend, unsuspend, terminate, refreshUsage, setUsagePaths, summary,
   getPackage, checkLimit, checkDisk, publicUser, home, linuxIds, provisionLinux, setLinuxPasswordHash, bandwidthUsed,
 };

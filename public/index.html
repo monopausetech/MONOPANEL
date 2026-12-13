@@ -8,9 +8,14 @@
 <link rel="stylesheet" href="/css/panel.css">
 <link rel="stylesheet" href="/css/meridian.css">
 <link rel="stylesheet" href="/vendor/xterm/css/xterm.css">
+<style>/* first paint, before the stylesheets load */
+.mp-splash{position:fixed;inset:0;display:grid;place-items:center;background:#f3f8fd;z-index:1000}
+.mp-splash-in{display:grid;justify-items:center;gap:16px;text-align:center}
+.mp-splash-mark{width:64px;height:64px}.mp-load-mark svg,.mp-mark{max-width:30px;max-height:30px}.mp-logo{max-height:48px;width:auto}
+.mp-dots{display:inline-flex;gap:6px}.mp-dots i{width:8px;height:8px;border-radius:50%;background:#00acec}</style>
 </head>
 <body>
-<div class="mp-splash"><div class="mp-splash-in"><img src="/img/monopanel-mark.svg" alt="" class="mp-splash-mark"><div class="mp-dots"><i></i><i></i><i></i></div></div></div>
+<div class="mp-splash"><div class="mp-splash-in"><img src="/img/monopanel-mark.svg" alt="" width="64" height="64" class="mp-splash-mark"><div class="mp-dots"><i></i><i></i><i></i></div></div></div>
 <script type="module" src="/js/app.js"></script>
 </body>
 </html>

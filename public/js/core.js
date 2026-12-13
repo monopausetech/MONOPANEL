@@ -32,7 +32,7 @@ export const icon = (name, cls = '') => `<i class="ic ${cls}" style="--i:url(/ve
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 export function fmtBytes(b, d = 1) {
-  b = Number(b) || 0; if (b < 1024) return `${b} B`;
+  b = Number(b) || 0; if (b < 1024) return `${Math.round(b)} B`;
   const u = ['KB', 'MB', 'GB', 'TB']; let i = -1;
   do { b /= 1024; i++; } while (b >= 1024 && i < u.length - 1);
   return `${b.toFixed(b >= 100 ? 0 : d)} ${u[i]}`;

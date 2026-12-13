@@ -267,6 +267,7 @@ function registerResellerRoutes() {
 }
 
 let currentCleanup = null;
+let navSeq = 0;
 async function navigate() {
   if (!state.me) return;
   const old = $('#view'); if (!old) return;
@@ -284,12 +285,17 @@ async function navigate() {
   const mm = $('.m-main'); if (mm) mm.scrollTop = 0;
   if (!r) { view.innerHTML = `<div class="card"><div class="body">Page not found. <a href="#/">Go home</a></div></div>`; return; }
   if (state.me.user.role === 'user' && !canUse('#' + r.path, document.documentElement.classList.contains('mer'))) { view.innerHTML = `<div class="notice warn">${icon('lock')} <div>This tool is not included in your hosting package.</div></div>`; return; }
-  view.innerHTML = loading();
+  const seq = ++navSeq;
+  view.innerHTML = '';
+  const slow = setTimeout(() => { if (seq === navSeq && !view.firstElementChild) view.innerHTML = loading(); }, 160);
   try {
     const cleanup = await r.handler(view, { ...r.params, ...r.query, query: r.query });
     currentCleanup = cleanup;
   } catch (e) {
-    view.innerHTML = `<div class="notice danger">${icon('triangle-alert')} <div>${esc(e.message)}</div></div>`;
+    if (seq === navSeq) view.innerHTML = `<div class="notice danger">${icon('triangle-alert')} <div>${esc(e.message)}</div></div>`;
+  } finally {
+    clearTimeout(slow);
+    if (seq === navSeq && view.querySelector(':scope > .mp-load')) view.innerHTML = '';   // a page that drew nothing never keeps the loader
   }
 }
 

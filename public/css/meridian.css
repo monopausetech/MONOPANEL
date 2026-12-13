@@ -445,6 +445,7 @@ html.mer.dark { --logo-ink: #eef4f9; }
 
 /* Logo */
 .mp-logo, .mp-mark { display: block; }
+.brand-mark .mp-mark, .m-logo .mk .mp-mark, .mp-load-mark .mp-mark { max-width: none; max-height: none; }
 .m-logo .m-logo-svg { height: 38px; width: auto; }
 .m-logo .mk svg { width: 22px; height: 22px; }
 .m-logo .mk { background: none !important; width: 28px; }

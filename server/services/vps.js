@@ -59,6 +59,17 @@ async function incusList() {
   try { return JSON.parse(r.stdout || '[]'); } catch (_) { return []; }
 }
 
+// Disk used by each container's root disk, in bytes ({ name: bytes }).
+async function diskByName() {
+  const out = {};
+  for (const c of await incusList()) {
+    const d = c && c.state && c.state.disk;
+    const root = d && (d.root || Object.values(d)[0]);
+    if (root && root.usage) out[c.name] = Number(root.usage) || 0;
+  }
+  return out;
+}
+
 const cpuSamples = new Map();
 function enrich(row, info) {
   if (!info) return { ...row, state: DRY ? 'Stopped' : row.status === 'creating' ? 'Creating' : 'Missing' };
@@ -309,4 +320,4 @@ async function info() {
   return { available: !DRY && r.code === 0, version: r.stdout.trim(), images: images(), templates: Object.entries(TEMPLATES).map(([id, t]) => ({ id, label: t.label })) };
 }
 
-module.exports = { list, get, owned, create, power, resize, queueRebuild, destroy, addPort, removePort, mapDomain, unmapDomain, snapshots, snapshotCreate, snapshotRestore, snapshotDelete, info, TEMPLATES };
+module.exports = { diskByName, list, get, owned, create, power, resize, queueRebuild, destroy, addPort, removePort, mapDomain, unmapDomain, snapshots, snapshotCreate, snapshotRestore, snapshotDelete, info, TEMPLATES };

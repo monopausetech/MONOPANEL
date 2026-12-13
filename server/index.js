@@ -57,7 +57,12 @@ app.use('/vendor/xterm-fit', express.static(nm('@xterm/addon-fit'), { maxAge: '7
 app.use('/vendor/codemirror', express.static(nm('codemirror'), { maxAge: '7d' }));
 app.use('/vendor/lucide', express.static(nm('lucide-static'), { maxAge: '7d' }));
 app.use('/vendor/font', express.static(nm('@fontsource-variable/plus-jakarta-sans'), { maxAge: '30d' }));
-app.use(express.static(path.join(config.root, 'public'), { maxAge: '1h', index: false }));
+// Scripts and styles are revalidated on every load (cheap 304s), so after an update the browser never mixes
+// new scripts with old styles. Images and fonts keep a short cache.
+app.use(express.static(path.join(config.root, 'public'), {
+  maxAge: '1h', index: false,
+  setHeaders: (res, file) => { if (/\.(js|mjs|css|html|json)$/.test(file)) res.setHeader('Cache-Control', 'no-cache'); },
+}));
 const indexHtml = () => fs.readFileSync(path.join(config.root, 'public', 'index.html'), 'utf8');
 app.get('*', (req, res) => { res.setHeader('Cache-Control', 'no-store'); res.type('html').send(indexHtml()); });
 
@@ -79,7 +84,7 @@ function every(ms, fn, delay = 10000) {
 }
 const bandwidth = require('./lib/bandwidth');
 every(60 * 1000, bandwidth.collect, 15000);
-every(30 * 60 * 1000, () => require('./services/accounts').refreshUsage(), 60000);
+every(10 * 60 * 1000, () => require('./services/accounts').refreshUsage(), 20000);
 every(12 * 3600 * 1000, () => require('./services/ssl').sweep(), 5 * 60000);
 every(10 * 60000, () => require('./services/ssl').autoSsl(), 2 * 60000);   // SSL appears by itself once DNS points here
 every(5 * 60 * 1000, () => require('./services/backups').scheduledTick(), 60000);

@@ -34,6 +34,7 @@ async function waitJob(id, indent = '    ') {
 //   accounts: [{ username, password, email, domain, package, mailboxes: [{ local, password, quotaMb }],
 //                databases: [{ name, user, password }],
 //                vps: [{ name, template, image, cpu, ramMb, diskGb }],          built now (waits, shows progress)
+//                usage_paths: ['/var/www/app'],   extra folders counted in the account's disk use
 //                sites: [{ domain, type: 'vps', vps: '<vps name>', port: 80, create: true }] }],
 //                       point a domain at a VPS (create: add the domain to the account first if it is not there)
 //                or { domain, type: 'redirect', to: 'https://main.example', create: true }   301 to another address
@@ -94,6 +95,7 @@ async function provision(file, resultFile) {
       await jobs.idle();   // let the automatic SSL attempt for the new domain finish (certbot allows one run at a time)
     }
     result.accounts[username] = { domain: a.domain || null };
+    if (Array.isArray(a.usage_paths)) accounts.setUsagePaths(user.id, a.usage_paths);
     const main = db.prepare(`SELECT * FROM domains WHERE user_id = ? AND kind = 'main'`).get(user.id);
     const laterBoxes = [];
     // A mailbox on the account's main domain, or on the domain it names (m.domain).
@@ -194,6 +196,7 @@ async function provision(file, resultFile) {
   }
   const sslSpec = spec.ssl || {};
   await jobs.idle();
+  try { await accounts.refreshUsage(); } catch (_) {}   // the account list shows real disk use right away
   if (sslSpec.hostname) {
     const host = settings.get('hostname');
     if (require('fs').existsSync('/etc/letsencrypt/live/monopanel-hostname/fullchain.pem')) {
@@ -274,8 +277,18 @@ function records(domain) {
       const z = db.prepare('SELECT id FROM dns_zones WHERE zone = ?').get(String(a || '').toLowerCase());
       if (!z) throw new Error(`No DNS zone for ${a} on this server`);
       process.stdout.write(require('./services/dns').exportZone({ role: 'admin' }, z.id, { format: b === '--bind' ? 'bind' : 'cloudflare' }).text);
+    } else if (cmd === 'usage') {
+      // usage [username]: count disk use now (home + extra folders + databases + VPS disks) and print it
+      const accounts = require('./services/accounts');
+      const u = a ? db.prepare('SELECT id FROM users WHERE username = ?').get(String(a).toLowerCase()) : null;
+      if (a && !u) throw new Error(`No account named ${a}`);
+      await accounts.refreshUsage(u ? u.id : undefined);
+      for (const r of db.prepare(`SELECT username, disk_used_mb FROM users WHERE role = 'user'${u ? ' AND id = ?' : ''} ORDER BY username`).all(...(u ? [u.id] : []))) {
+        const mb = Number(r.disk_used_mb) || 0;
+        console.log(`${r.username}: ${mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(mb * 1024)} KB`}`);
+      }
     } else {
-      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records, zonefile');
+      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records, zonefile, usage');
     }
     // Background jobs started by this command (e.g. AutoSSL) run in this process: let them finish first.
     if (require.cache[require.resolve('./lib/jobs')]) await require('./lib/jobs').idle();

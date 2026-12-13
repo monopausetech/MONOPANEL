@@ -198,6 +198,7 @@ ensureColumn('users', 'owner_id', 'owner_id INTEGER');
 ensureColumn('users', 'max_accounts', 'max_accounts INTEGER DEFAULT 0');
 ensureColumn('packages', 'reseller_ok', 'reseller_ok INTEGER DEFAULT 1');
 ensureColumn('domains', 'error_pages', "error_pages TEXT DEFAULT '{}'");
+ensureColumn('users', 'usage_paths', "usage_paths TEXT DEFAULT '[]'");   // extra folders counted in the account's disk use (e.g. an app in /var/www)
 // v1.2 — Meridian UI, user API tokens, mailing lists, feature manager, visitors
 ensureColumn('users', 'ui_prefs', "ui_prefs TEXT DEFAULT '{}'");
 ensureColumn('users', 'password_changed_at', 'password_changed_at TEXT');
