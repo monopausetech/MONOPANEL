@@ -1,4 +1,5 @@
-import { state, api, GET, POST, esc, icon, $, $$, route, resolve, clearRoutes, toastErr } from './core.js';
+import { state, api, GET, POST, esc, icon, $, $$, route, resolve, clearRoutes, toastErr, loading } from './core.js';
+import { logoSvg, markSvg } from './logo.js';
 import * as home from './views/home.js';
 import * as filesV from './views/files.js';
 import * as termV from './views/terminal.js';
@@ -30,12 +31,16 @@ const USER_NAV = [
 function applyBrand() {
   document.title = state.meta ? state.meta.name : 'MonoPanel';
 }
-const logoHtml = () => (state.meta.logo ? `<img src="${esc(state.meta.logo)}" alt="">` : `<div class="logo">${esc((state.meta.name || 'M')[0])}</div><span>${esc(state.meta.name)}</span>`);
+// Custom logo (Settings) → that image; default name → the MonoPanel logo; another panel name → mark + name.
+const isDefaultName = () => !state.meta.name || state.meta.name === 'MonoPanel';
+const logoHtml = () => (state.meta.logo ? `<img src="${esc(state.meta.logo)}" alt="">`
+  : isDefaultName() ? logoSvg('brand-logo') : `<span class="brand-mark">${markSvg()}</span><span>${esc(state.meta.name)}</span>`);
 
 // ---------- Login ----------
 function renderLogin(need2fa = false, saved = {}) {
   document.body.innerHTML = `<div class="login-page"><div><form class="login-box" autocomplete="on">
-    <div class="lb-brand">${state.meta.logo ? `<img src="${esc(state.meta.logo)}" style="max-height:44px">` : `<div class="logo">${esc(state.meta.name[0])}</div>${esc(state.meta.name)}`}</div>
+    <div class="lb-brand">${state.meta.logo ? `<img src="${esc(state.meta.logo)}" style="max-height:44px">` : isDefaultName() ? logoSvg('lb-logo') : `<span class="brand-mark">${markSvg()}</span>${esc(state.meta.name)}`}</div>
+    <div class="lb-hi">Welcome back 👋</div>
     <div class="lb-sub">${need2fa ? 'Enter the 6-digit code from your authenticator app' : 'Log in to manage your hosting'}</div>
     <div class="form">
       ${need2fa ? `<div class="field"><label>Security code</label><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></div>`
@@ -279,7 +284,7 @@ async function navigate() {
   const mm = $('.m-main'); if (mm) mm.scrollTop = 0;
   if (!r) { view.innerHTML = `<div class="card"><div class="body">Page not found. <a href="#/">Go home</a></div></div>`; return; }
   if (state.me.user.role === 'user' && !canUse('#' + r.path, document.documentElement.classList.contains('mer'))) { view.innerHTML = `<div class="notice warn">${icon('lock')} <div>This tool is not included in your hosting package.</div></div>`; return; }
-  view.innerHTML = '<div class="loading"><span class="spin"></span></div>';
+  view.innerHTML = loading();
   try {
     const cleanup = await r.handler(view, { ...r.params, ...r.query, query: r.query });
     currentCleanup = cleanup;
@@ -293,7 +298,9 @@ export async function refreshMe() { state.me = await GET('/api/me'); return stat
 async function logoutNow() { await POST('/api/logout'); state.me = null; location.hash = '#/login'; boot(); }
 
 async function boot() {
-  try { state.meta = await GET('/api/meta'); } catch (e) { document.body.innerHTML = `<div class="loading">Cannot reach the panel: ${esc(e.message)}</div>`; return; }
+  try { state.meta = await GET('/api/meta'); } catch (e) {
+    document.body.innerHTML = `<div class="mp-splash"><div class="mp-splash-in"><img src="/img/monopanel-mark.svg" alt="" class="mp-splash-mark sad"><div class="mp-splash-t">Can’t reach the panel</div><div class="mp-splash-s">${esc(e.message)}</div><button class="btn" onclick="location.reload()">Try again</button></div></div>`; return;
+  }
   applyBrand();
   try { await refreshMe(); } catch (_) { state.me = null; }
   applyDisplay();

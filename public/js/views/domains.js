@@ -249,7 +249,8 @@ export async function zone(el, { id, base, admin }) {
   const z = data.zone;
   const recBase = admin ? `/api/admin/dns/${id}/records` : U(`/dns/${id}/records`);
   el.innerHTML = pageHead({ title: z.zone, icon: 'list', color: '#27ae60', crumbs: `<a href="#/${admin ? 'dns' : 'zone-editor'}">Zone Editor</a> /`,
-    actions: `<button class="btn" data-act="add">${icon('plus', 'sm')} Add Record</button>${admin ? '' : `<button class="btn light" data-act="reset">${icon('rotate-ccw', 'sm')} Reset to defaults</button>`}` })
+    actions: `<button class="btn" data-act="add">${icon('plus', 'sm')} Add Record</button><a class="btn light" href="${base}/${id}/export" download title="A file for Cloudflare → DNS → Records → Import and Export">${icon('cloud-download', 'sm')} Export for Cloudflare</a>${admin ? '' : `<button class="btn light" data-act="reset">${icon('rotate-ccw', 'sm')} Reset to defaults</button>`}` })
+    + `<div class="notice info">${icon('cloud')} <div>Using Cloudflare? Click <b>Export for Cloudflare</b>, then in Cloudflare go to <b>DNS → Records → Import and Export → Import DNS records</b> and choose the file. Every record arrives as DNS only.</div></div>`
     + (!data.dnsEnabled ? `<div class="notice warn">${icon('triangle-alert')} <div>The DNS server is disabled on this host. Add these records at your DNS provider.</div></div>` : `<div class="notice info">${icon('info')} <div>Nameservers: <b class="mono">${data.nameservers.map(esc).join(', ')}</b> — set these at your domain registrar for this zone to be used.</div></div>`)
     + `<div class="card"><header><input class="input" placeholder="Filter records…" data-filter style="max-width:280px"></header><div class="body flush" data-tbl></div></div>`;
   const draw = (q = '') => {

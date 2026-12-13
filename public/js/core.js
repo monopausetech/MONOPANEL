@@ -1,3 +1,4 @@
+import { markSvg } from './logo.js';
 // MonoPanel UI core: API client, router, and shared UI building blocks.
 export const state = { me: null, meta: null, portal: 'user' };
 
@@ -197,7 +198,7 @@ export function formModal({ title, intro = '', fields, submit = 'Save', size = '
 export function table({ columns, rows, empty = 'Nothing here yet.', rowAttr }) {
   return `<div class="table-wrap"><table class="tbl"><thead><tr>${columns.map((c) => `<th class="${c.cls || ''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${
     rows.length ? rows.map((r, i) => `<tr ${rowAttr ? rowAttr(r, i) : ''}>${columns.map((c) => `<td class="${c.cls || ''}">${c.render ? c.render(r, i) : esc(r[c.key])}</td>`).join('')}</tr>`).join('')
-      : `<tr><td class="empty" colspan="${columns.length}">${empty}</td></tr>`}</tbody></table></div>`;
+      : `<tr><td class="empty" colspan="${columns.length}">${emptyState({ title: empty })}</td></tr>`}</tbody></table></div>`;
 }
 // Delegated action buttons: <button data-act="name" data-id="x">
 // Views re-render into the same element, so listeners are registered once per element and the
@@ -222,7 +223,25 @@ export function onActions(root, handlers) {
 export function pageHead({ title, icon: ic, color, intro, actions = '', crumbs }) {
   return `${crumbs ? `<div class="crumbs">${crumbs}</div>` : ''}<div class="page-head"><div class="ic-box" style="background:${color || 'var(--brand)'}">${icon(ic || 'box', 'lg')}</div><h1>${esc(title)}</h1><div class="actions">${actions}</div></div>${intro ? `<p class="page-intro">${intro}</p>` : '<div style="height:12px"></div>'}`;
 }
-export const loading = () => '<div class="loading"><span class="spin"></span></div>';
+// Friendly loading view: the MonoPanel mark bouncing above three dots, with skeleton cards underneath.
+export const loading = (text = 'Loading') => `<div class="mp-load" role="status" aria-live="polite">
+  <div class="mp-load-top"><span class="mp-load-mark">${markSvg()}</span><span class="mp-dots"><i></i><i></i><i></i></span><span class="mp-load-txt">${esc(text)}…</span></div>
+  <div class="mp-skel"><i style="width:38%"></i><i style="width:64%"></i><div class="mp-skel-cards"><b></b><b></b><b></b></div></div></div>`;
+
+// Cute empty state: a little box with sparkles, a title, optional text and action button.
+const EMPTY_ART = `<svg class="mp-empty-art" viewBox="0 0 120 96" aria-hidden="true">
+  <ellipse cx="60" cy="86" rx="38" ry="6" fill="var(--mp-empty-shadow, #e6eef7)"/>
+  <path d="M26 40l34-14 34 14v34l-34 14-34-14z" fill="var(--mp-empty-box, #dff1fc)"/>
+  <path d="M60 54v34l34-14V40z" fill="var(--mp-empty-side, #c4e6fa)"/>
+  <path d="M26 40l34 14 34-14-34-14z" fill="var(--mp-empty-top, #eef8fe)"/>
+  <path d="M26 40l-8 12 34 14 8-12zM94 40l8 12-34 14-8-12z" fill="var(--mp-empty-flap, #b5dff8)"/>
+  <circle cx="51" cy="66" r="2.2" fill="#003663"/><circle cx="67" cy="66" r="2.2" fill="#003663"/>
+  <path d="M55 72q4 3.5 8 0" stroke="#003663" stroke-width="2" fill="none" stroke-linecap="round"/>
+  <path d="M96 14l2 5 5 2-5 2-2 5-2-5-5-2 5-2zM22 18l1.5 3.5 3.5 1.5-3.5 1.5L22 28l-1.5-3.5L17 23l3.5-1.5z" fill="#00ACEC"/>
+  <circle cx="84" cy="30" r="2" fill="#00ACEC" opacity=".6"/></svg>`;
+export function emptyState({ title = 'Nothing here yet', text = '', action = '' } = {}) {
+  return `<div class="mp-empty">${EMPTY_ART}<div class="mp-empty-t">${title}</div>${text ? `<div class="mp-empty-s">${text}</div>` : ''}${action ? `<div class="mp-empty-a">${action}</div>` : ''}</div>`;
+}
 
 // ---------- Jobs ----------
 export function watchJob(jobId, { title = 'Working…', onDone, base } = {}) {

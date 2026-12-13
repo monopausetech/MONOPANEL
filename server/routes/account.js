@@ -304,6 +304,10 @@ r.get('/metrics/raw/:domainId', ar(async (req, res) => {
 // ---------- DNS ----------
 r.get('/dns', (req, res) => res.json(dns.listZones(U(req))));
 r.get('/dns/:zoneId', (req, res) => res.json(dns.records(U(req), req.params.zoneId)));
+r.get('/dns/:zoneId/export', (req, res) => {
+  const out = dns.exportZone(U(req), req.params.zoneId, { format: req.query.format === 'bind' ? 'bind' : 'cloudflare' });
+  res.type('text/plain; charset=utf-8').attachment(out.filename).send(out.text);
+});
 r.post('/dns/:zoneId/records', ar(async (req, res) => { await dns.addRecord(U(req), req.params.zoneId, req.body); ok(res); }));
 r.put('/dns/:zoneId/records/:rid', ar(async (req, res) => { await dns.updateRecord(U(req), req.params.zoneId, req.params.rid, req.body); ok(res); }));
 r.delete('/dns/:zoneId/records/:rid', ar(async (req, res) => { await dns.deleteRecord(U(req), req.params.zoneId, req.params.rid); ok(res); }));

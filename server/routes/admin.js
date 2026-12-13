@@ -255,6 +255,10 @@ r.get('/jobs/:id', (req, res) => { const j = jobs.get(req.params.id); if (!j) re
 // ---------- DNS (all zones) ----------
 r.get('/dns', (req, res) => res.json(dns.listZones(req.user)));
 r.get('/dns/:zoneId', (req, res) => res.json(dns.records(req.user, req.params.zoneId)));
+r.get('/dns/:zoneId/export', (req, res) => {
+  const out = dns.exportZone(req.user, req.params.zoneId, { format: req.query.format === 'bind' ? 'bind' : 'cloudflare' });
+  res.type('text/plain; charset=utf-8').attachment(out.filename).send(out.text);
+});
 r.post('/dns/:zoneId/records', ar(async (req, res) => { await dns.addRecord(req.user, req.params.zoneId, req.body); ok(res); }));
 r.put('/dns/:zoneId/records/:rid', ar(async (req, res) => { await dns.updateRecord(req.user, req.params.zoneId, req.params.rid, req.body); ok(res); }));
 r.delete('/dns/:zoneId/records/:rid', ar(async (req, res) => { await dns.deleteRecord(req.user, req.params.zoneId, req.params.rid); ok(res); }));

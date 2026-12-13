@@ -225,6 +225,40 @@ async function resetZone(user, zoneId) {
   for (const r of defaultRecords(z.zone, z.user_id)) { const x = validateRecord(z.zone, r); ins.run(z.id, x.name, x.type, x.ttl, x.priority, x.value); }
   await writeZone(z.id);
 }
+// The zone as a file for another DNS host. Cloudflare format (default): what its "Import DNS records" takes —
+// full names, no SOA or apex NS (Cloudflare provides those), TXT split into plain quoted strings, and every
+// A/AAAA/CNAME tagged cf-proxied:false: the import screen proxies records by default, while mail hostnames
+// and Let's Encrypt validation need them DNS-only (web records can be switched to Proxied later).
+// format 'bind' returns the zone exactly as this server's DNS serves it.
+function exportZone(user, zoneId, { format = 'cloudflare' } = {}) {
+  const z = ownedZone(user, zoneId);
+  if (format === 'bind') return { zone: z.zone, filename: `${z.zone}.zone`, text: render(z) };
+  const recs = db.prepare(`SELECT * FROM dns_records WHERE zone_id = ?
+    ORDER BY CASE type WHEN 'A' THEN 0 WHEN 'AAAA' THEN 1 WHEN 'CNAME' THEN 2 WHEN 'MX' THEN 3 WHEN 'TXT' THEN 4 ELSE 5 END, name`).all(z.id);
+  const fq = (n) => (n === '@' ? `${z.zone}.` : `${n}.${z.zone}.`);
+  const abs = (h) => (h === '@' ? `${z.zone}.` : /\.$/.test(h) ? h : `${h}.${z.zone}.`);
+  const lines = [
+    `; ${z.zone} — DNS records exported from MonoPanel (${settings.get('hostname')}) on ${new Date().toISOString().slice(0, 10)}`,
+    `; Cloudflare: DNS → Records → Import and Export → Import DNS records → choose this file.`,
+    `; Every record is DNS only (grey cloud); website records can be switched to Proxied once SSL works.`,
+    '',
+  ];
+  let n = 0;
+  for (const r of recs) {
+    if (r.type === 'NS' && r.name === '@') continue;
+    let value = r.value;
+    if (['CNAME', 'MX', 'NS'].includes(r.type)) value = abs(value);
+    if (r.type === 'SRV') { const [w, p, t] = value.split(' '); value = `${w} ${p} ${abs(t)}`; }
+    let rd;
+    if (r.type === 'TXT') rd = (value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').match(/.{1,250}/g) || ['']).map((c) => `"${c}"`).join(' ');
+    else rd = rdata({ ...r, value });
+    const tag = ['A', 'AAAA', 'CNAME'].includes(r.type) ? ' ; cf_tags=cf-proxied:false' : '';
+    lines.push(`${fq(r.name).padEnd(44)} ${String(r.ttl).padEnd(6)} IN ${r.type.padEnd(5)} ${rd}${tag}`);
+    n++;
+  }
+  return { zone: z.zone, filename: `${z.zone}-cloudflare.txt`, text: lines.join('\n') + '\n', count: n };
+}
+
 async function rewriteAll() {
   for (const z of db.prepare('SELECT id FROM dns_zones').all()) await writeZone(z.id).catch(() => {});
   await reconfig();
@@ -260,4 +294,4 @@ function parseZoneFile(text, origin) {
   return out;
 }
 
-module.exports = { createZone, deleteZone, addHostRecords, removeHostRecords, syncMailRecords, listZones, records, addRecord, updateRecord, deleteRecord, resetZone, reconfig, rewriteAll, parseZoneFile, defaultRecords, writeZone };
+module.exports = { exportZone, createZone, deleteZone, addHostRecords, removeHostRecords, syncMailRecords, listZones, records, addRecord, updateRecord, deleteRecord, resetZone, reconfig, rewriteAll, parseZoneFile, defaultRecords, writeZone };

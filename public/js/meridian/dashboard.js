@@ -42,7 +42,7 @@ export async function dashboard(el) {
     ['gauge', 't-gray', 'Security Score', `${o.security.score}/100 · ${o.security.label}`, '#/security'],
   ];
   const info = state.me.info;
-  el.innerHTML = `<div class="m-hello"><h1>${greeting()}, ${esc(state.me.user.username)}</h1><p>Here’s your account overview.</p></div>
+  el.innerHTML = `<div class="m-hello"><h1>${greeting()}, ${esc(state.me.user.username)} <span class="wave">👋</span></h1><p>Here’s your account overview.</p></div>
     ${showRate ? `<div class="m-card m-rate" data-rate><div><b style="color:var(--m-text)">How was your setup experience?</b><div class="muted small">Rate your onboarding experience</div></div><div class="faces">${['😣', '🙁', '😐', '🙂', '😄'].map((f, i) => `<button data-rate-v="${i + 1}" title="${i + 1} / 5">${f}</button>`).join('')}</div><button class="m-icon-btn" data-dismiss="rate-setup">${icon('x', 'sm')}</button></div>` : ''}
     ${o.actions.length ? `${label(`Action required (${o.actions.length})`, o.actions.length > 6 ? ` <a class="m-go" style="margin-left:auto;text-transform:none;letter-spacing:0" href="#/security">View all ${icon('chevron-right', 'sm')}</a>` : '')}<div class="m-grid c3">${o.actions.slice(0, 6).map((a, i) => `<div class="m-card m-actreq ${a.level === 'danger' ? 'danger' : ''}">
         <div class="ah">${chip(a.level === 'danger' ? 'circle-alert' : 'triangle-alert', a.level === 'danger' ? 't-danger' : 't-warn')}<span class="m-pill">${esc(a.badge)}</span></div>

@@ -1,3 +1,4 @@
+import { logoSvg, markSvg } from '../logo.js';
 // Meridian shell: header (search, theme switch, help, notifications, display mode, avatar),
 // grouped collapsible sidebar, footer, command palette (Ctrl/⌘ K), help drawer and "Ask AI".
 import { state, GET, POST, PUT, esc, icon, $, $$, toast, toastErr, fmtDate } from '../core.js';
@@ -70,7 +71,8 @@ export function renderMeridianShell({ onLogout, onReturn }) {
   const greetName = esc(me.username);
   const nav = navGroups().map(([g, items]) => `${g ? `<div class="grp">${esc(g)}</div>` : ''}${items.map(([l, ic, h]) => `<a href="${h}" title="${esc(l)}">${icon(ic)}<span>${esc(l)}</span></a>`).join('')}`).join('');
   const logo = state.meta.logo ? `<img src="${esc(state.meta.logo)}" alt="">`
-    : `<span class="mk">${LOGO_MARK}</span><span class="wm">${esc(splitName(state.meta.name)[0])}<b>${esc(splitName(state.meta.name)[1])}</b></span>`;
+    : (!state.meta.name || state.meta.name === 'MonoPanel') ? logoSvg('m-logo-svg')
+    : `<span class="mk">${markSvg()}</span><span class="wm">${esc(splitName(state.meta.name)[0])}<b>${esc(splitName(state.meta.name)[1])}</b></span>`;
   const mode = prefs().mode || localStorage.getItem('mp_mode') || 'light';
   document.body.innerHTML = `<div class="m-app">
     ${state.me.impersonator ? `<div class="m-banner">${icon('user-check', 'sm')} Logged in as <b>${greetName}</b> from ${esc(state.me.impersonator.username)}. <button class="btn sm light" data-return>Return to ${esc(state.me.impersonator.username)}</button></div>` : ''}

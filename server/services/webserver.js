@@ -356,16 +356,20 @@ async function apr1(password) {
   return r.stdout.trim();
 }
 
+// The MonoPanel logo files (public/img), inlined into pages nginx serves without the panel.
+function readBrand(file) {
+  try { return fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'img', file), 'utf8').replace(/<title>[^<]*<\/title>/, '').trim(); } catch (_) { return ''; }
+}
 // Shown at https://<hostname>/ and for any name that is not a website here. Links are built from the
 // address the visitor used, so it works for the hostname and the bare IP alike.
 const LANDING = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MonoPanel</title><style>
-*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f5f6f8;color:#1c2330}
-main{width:min(440px,92vw);background:#fff;border:1px solid #e3e6eb;border-radius:14px;padding:30px;box-shadow:0 8px 30px rgba(20,30,50,.06)}
-h1{margin:0 0 4px;font-size:22px}p{margin:0 0 20px;color:#5c6575}
-a{display:block;text-decoration:none;color:inherit;border:1px solid #e3e6eb;border-radius:10px;padding:14px 16px;margin-top:10px}
-a:hover{border-color:#f26b1d}b{display:block}span{color:#6b7380;font-size:14px}
-</style></head><body><main><h1>MonoPanel</h1><p>Sign in to:</p>
+<title>MonoPanel</title><link rel="icon" href="data:image/svg+xml,${encodeURIComponent(readBrand('favicon.svg'))}"><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(600px 320px at 20% 10%,#e3f4fd,transparent 70%),#f3f8fd;color:#1c3352}
+main{width:min(440px,92vw);background:#fff;border:1px solid #e3ecf5;border-radius:24px;padding:32px;box-shadow:0 30px 70px rgba(0,54,99,.12)}
+h1{margin:0 0 14px}h1 svg{display:block;height:58px;width:auto;margin:0 auto}p{margin:0 0 20px;color:#5c6575;text-align:center}
+a{display:block;text-decoration:none;color:inherit;border:1px solid #e3ecf5;border-radius:14px;padding:14px 16px;margin-top:10px;transition:transform .15s,border-color .15s}a:hover{transform:translateY(-1px)}
+a:hover{border-color:#0877c2}b{display:block}span{color:#6b7380;font-size:14px}
+</style></head><body><main><h1>${readBrand('monopanel-logo.svg')}</h1><p>Sign in to:</p>
 <a id="cp" href="#"><b>cPanel</b><span>Websites, email, files and databases</span></a>
 <a id="whm" href="#"><b>WHM</b><span>Server administration</span></a>
 <a id="wm" href="#"><b>Webmail</b><span>Read and send email</span></a>

@@ -12,7 +12,7 @@ function detectIp() {
 
 const DEFAULTS = {
   panel_name: 'MonoPanel',
-  brand_color: '#1463d6',
+  brand_color: '#0877c2',
   logo_url: '',
   hostname: os.hostname(),
   server_ip: '',
@@ -44,7 +44,7 @@ const DEFAULTS = {
   upload_limit_mb: '256',
   default_ui: 'meridian',
   ui_allow_switch: '1',
-  accent_color: '#f26b1d',
+  accent_color: '#0877c2',
   ai_enabled: '0',
   ai_provider: 'anthropic',
   ai_model: '',

@@ -269,8 +269,13 @@ function records(domain) {
       await provision(a, b);
     } else if (cmd === 'records') {
       records(a);
+    } else if (cmd === 'zonefile') {
+      // zonefile <domain> [--bind]: the zone as a file for Cloudflare's "Import DNS records" (or plain BIND)
+      const z = db.prepare('SELECT id FROM dns_zones WHERE zone = ?').get(String(a || '').toLowerCase());
+      if (!z) throw new Error(`No DNS zone for ${a} on this server`);
+      process.stdout.write(require('./services/dns').exportZone({ role: 'admin' }, z.id, { format: b === '--bind' ? 'bind' : 'cloudflare' }).text);
     } else {
-      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records');
+      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records, zonefile');
     }
     // Background jobs started by this command (e.g. AutoSSL) run in this process: let them finish first.
     if (require.cache[require.resolve('./lib/jobs')]) await require('./lib/jobs').idle();

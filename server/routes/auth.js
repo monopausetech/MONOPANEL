@@ -13,7 +13,7 @@ r.get('/meta', (req, res) => {
   res.json({
     name: settings.get('panel_name'), brand: settings.get('brand_color'), logo: settings.get('logo_url'),
     hostname: settings.get('hostname'), version: require('../config').version,
-    portal: req.headers['x-mp-portal'] || null, defaultUi: settings.get('default_ui') || 'meridian', accent: settings.get('accent_color') || '#f26b1d', ai: settings.get('ai_enabled') === '1' && !!settings.get('ai_api_key'), uploadLimitMb: parseInt(settings.get('upload_limit_mb'), 10) || 256, setup: !db.prepare(`SELECT 1 FROM users WHERE role = 'admin'`).get(),
+    portal: req.headers['x-mp-portal'] || null, defaultUi: settings.get('default_ui') || 'meridian', accent: settings.get('accent_color') || '#0877c2', ai: settings.get('ai_enabled') === '1' && !!settings.get('ai_api_key'), uploadLimitMb: parseInt(settings.get('upload_limit_mb'), 10) || 256, setup: !db.prepare(`SELECT 1 FROM users WHERE role = 'admin'`).get(),
   });
 });
 
@@ -43,7 +43,7 @@ r.post('/logout', (req, res) => { auth.destroySession(req, res); res.json({ ok: 
 r.get('/me', auth.requireAuth, (req, res) => {
   const u = req.user;
   const imp = req.session.impersonator_id ? db.prepare('SELECT id, username FROM users WHERE id = ?').get(req.session.impersonator_id) : null;
-  const out = { user: accounts.publicUser(u), impersonator: imp, prefs: uiPrefs(u), ui: { default: settings.get('default_ui') || 'meridian', allowSwitch: settings.get('ui_allow_switch') !== '0', accent: settings.get('accent_color') || '#f26b1d' } };
+  const out = { user: accounts.publicUser(u), impersonator: imp, prefs: uiPrefs(u), ui: { default: settings.get('default_ui') || 'meridian', allowSwitch: settings.get('ui_allow_switch') !== '0', accent: settings.get('accent_color') || '#0877c2' } };
   if (u.role === 'user') out.features = accounts.disabledFeatures(u);
   if (u.role === 'reseller') out.reseller = { maxAccounts: u.max_accounts || 0 };
   if (u.role === 'user') {

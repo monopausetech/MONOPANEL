@@ -304,7 +304,7 @@ export async function settings(el) {
       <div class="full"><button class="btn">Save Relay</button></div></div></form>
     <form class="card" data-ui><header><h2>Interface</h2></header><div class="body form cols">
       ${fieldHtml({ name: 'default_ui', label: 'Default cPanel interface', type: 'select', options: [{ value: 'meridian', label: 'Meridian (new, goal-based)' }, { value: 'classic', label: 'Classic (tools grid)' }], value: s.default_ui, help: 'Used for new logins. Each user can switch in Account Preferences.' })}
-      ${fieldHtml({ name: 'accent_color', label: 'Meridian accent colour', value: s.accent_color, help: 'Hex, e.g. #f26b1d' })}
+      ${fieldHtml({ name: 'accent_color', label: 'Meridian accent colour', value: s.accent_color, help: 'Hex, e.g. #0877c2 (MonoPanel blue)' })}
       ${fieldHtml({ name: 'ui_allow_switch', label: 'Let accounts switch between Meridian and Classic', type: 'checkbox', value: s.ui_allow_switch !== '0', full: true })}
       <div class="full"><button class="btn">Save Interface</button></div></div></form>
     <form class="card" data-ai><header><h2>AI Assistant</h2></header><div class="body form cols">
