@@ -6,3 +6,5 @@ cd "$(dirname "$0")/.."
 node server/cli.js rebuild >/dev/null 2>&1 || true
 # v1.2+: brute force protection (installs fail2ban on servers set up with an older version)
 [ -f /etc/fail2ban/jail.d/monopanel.conf ] || bash scripts/setup-fail2ban.sh >/dev/null 2>&1 || true
+# v1.2.1+: webmail repair (missing Roundcube or PHP modules, 2 MB attachment limit, 10-minute logout)
+bash scripts/setup-roundcube.sh >/dev/null 2>&1 || true

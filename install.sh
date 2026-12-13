@@ -188,38 +188,8 @@ if [ -d $SHARE/phpmyadmin ]; then
 EOF
   ok "phpMyAdmin"
 fi
-if [ ! -d $SHARE/roundcube ]; then
-  RC_TAG=$(curl -fsS https://api.github.com/repos/roundcube/roundcubemail/releases/latest 2>/dev/null | jq -r .tag_name 2>/dev/null || true)
-  [ -n "$RC_TAG" ] && [ "$RC_TAG" != null ] || RC_TAG=1.6.9
-  curl -fsSL -o /tmp/rc.tar.gz "https://github.com/roundcube/roundcubemail/releases/download/${RC_TAG}/roundcubemail-${RC_TAG}-complete.tar.gz" && \
-    mkdir -p $SHARE/roundcube && tar -xzf /tmp/rc.tar.gz -C $SHARE/roundcube --strip-components=1 && rm -f /tmp/rc.tar.gz || warn "Roundcube download failed"
-fi
-if [ -d $SHARE/roundcube ]; then
-  mkdir -p $DATA-roundcube && chown www-data:www-data $DATA-roundcube && chmod 750 $DATA-roundcube
-  cat > $SHARE/roundcube/config/config.inc.php <<EOF
-<?php
-\$config['db_dsnw'] = 'sqlite:///$DATA-roundcube/roundcube.db?mode=0640';
-\$config['imap_host'] = 'localhost:143';
-\$config['smtp_host'] = 'tls://localhost:587';
-\$config['smtp_user'] = '%u';
-\$config['smtp_pass'] = '%p';
-\$config['smtp_conn_options'] = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]];
-\$config['support_url'] = '';
-\$config['product_name'] = 'Webmail';
-\$config['des_key'] = '$(openssl rand -hex 12)';
-\$config['plugins'] = ['archive', 'zipdownload', 'managesieve', 'markasjunk'];
-\$config['skin'] = 'elastic';
-\$config['enable_installer'] = false;
-\$config['temp_dir'] = '$DATA-roundcube/';
-\$config['log_dir'] = '$DATA-roundcube/';
-\$config['username_domain_forced'] = false;
-EOF
-  sed -i "s/'managesieve', //" $SHARE/roundcube/config/config.inc.php
-  rm -rf $SHARE/roundcube/installer
-  [ -f $DATA-roundcube/roundcube.db ] || { sqlite3 $DATA-roundcube/roundcube.db < $SHARE/roundcube/SQL/sqlite.initial.sql && chown www-data:www-data $DATA-roundcube/roundcube.db && chmod 640 $DATA-roundcube/roundcube.db; } || warn "Roundcube DB init failed"
-  chown -R root:www-data $SHARE/roundcube; chmod -R g+rX $SHARE/roundcube
-  ok "Roundcube"
-fi
+# Roundcube webmail (port 2096): download, config, PHP limits, database — same script runs after every update
+if MP_DATA_DIR=$DATA bash "$SRC_DIR/scripts/setup-roundcube.sh" >/dev/null 2>&1; then ok "Roundcube"; else warn "Webmail (Roundcube) setup failed — it is retried after every update"; fi
 
 # -----------------------------------------------------------------------------
 step "Configuring Nginx and Apache"
