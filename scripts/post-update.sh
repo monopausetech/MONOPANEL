@@ -8,3 +8,5 @@ node server/cli.js rebuild >/dev/null 2>&1 || true
 [ -f /etc/fail2ban/jail.d/monopanel.conf ] || bash scripts/setup-fail2ban.sh >/dev/null 2>&1 || true
 # v1.2.1+: webmail repair (missing Roundcube or PHP modules, 2 MB attachment limit, 10-minute logout)
 bash scripts/setup-roundcube.sh >/dev/null 2>&1 || true
+# v1.3.2+: site files uploaded by older releases were saved private (600) and answered 403 Forbidden
+node server/cli.js fixperms >/dev/null 2>&1 || true

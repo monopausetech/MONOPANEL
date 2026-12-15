@@ -179,6 +179,14 @@ async function extract(scope, rel, destRel) {
   else if (lower.endsWith('.tar')) await x(scope, 'tar', ['-xf', file, '-C', dest], { timeout: 1800000 });
   else if (lower.endsWith('.gz')) await x(scope, 'gunzip', ['-k', '-f', file], { timeout: 1800000 });
   else bad('Unsupported archive type (zip, tar, tar.gz, tar.bz2, tar.xz, gz)');
+  // Archives can carry private (600) files; inside a site folder the web server must be able to read them.
+  if (scope.kind === 'user') {
+    try {
+      const db = require('../db');
+      const u = db.prepare('SELECT * FROM users WHERE linux_user = ?').get(scope.runUser);
+      if (u) await require('./accounts').fixPerms(u, { under: dest });
+    } catch (_) {}
+  }
 }
 
 // Place an uploaded temp file (already on disk) into the scope.
@@ -190,7 +198,9 @@ async function placeUpload(scope, tmpFile, dirRel, filename, { overwrite = true,
       await run(config.incus, ['file', 'push', tmpFile, `${scope.vps}${dest}`], { timeout: 1800000 });
     } else if (scope.kind === 'user') {
       if (!DRY) { fs.chownSync(tmpFile, uid, gid); fs.chmodSync(tmpFile, 0o600); }
-      await runAs(scope.runUser, 'cp', ['--', tmpFile, dest], { timeout: 1800000 });
+      // --no-preserve=mode: the new file gets normal permissions (644), not the private temp file's 600,
+      // so the web server can read it (a 600 file in a site folder answers 403 Forbidden).
+      await runAs(scope.runUser, 'cp', ['--no-preserve=mode', '--', tmpFile, dest], { timeout: 1800000 });
     } else {
       await run('cp', ['--', tmpFile, dest], { timeout: 1800000 });
     }

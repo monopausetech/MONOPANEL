@@ -72,6 +72,7 @@ r.put('/accounts/:id', ar(async (req, res) => {
   }
   auth.audit(req, 'account.modify', u.username); ok(res);
 }));
+r.post('/accounts/:id/fixperms', ar(async (req, res) => { const u = acct(req.params.id); const out = await accounts.fixPerms(u); auth.audit(req, 'account.fixperms', u.username); res.json(out); }));
 r.post('/accounts/:id/suspend', ar(async (req, res) => { const u = acct(req.params.id); await accounts.suspend(u, req.body.reason); auth.audit(req, 'account.suspend', u.username); ok(res); }));
 r.post('/accounts/:id/unsuspend', ar(async (req, res) => { const u = acct(req.params.id); await accounts.unsuspend(u); auth.audit(req, 'account.unsuspend', u.username); ok(res); }));
 r.delete('/accounts/:id', ar(async (req, res) => {

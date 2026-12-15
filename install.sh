@@ -471,6 +471,7 @@ step "Configuring FTP (Pure-FTPd)"
 cd /etc/pure-ftpd/conf
 echo yes > ChrootEveryone; echo yes > NoAnonymous; echo '30000 30100' > PassivePortRange; echo 1 > TLS
 echo /etc/pure-ftpd/pureftpd.pdb > PureDB; echo 1000 > MinUID; echo yes > DontResolve; echo yes > CreateHomeDir
+echo '133 022' > Umask      # uploaded files 644, folders 755 (readable by the web server)
 echo "$SERVER_IP" > ForcePassiveIP
 cd - >/dev/null
 ln -sf ../conf/PureDB /etc/pure-ftpd/auth/50puredb

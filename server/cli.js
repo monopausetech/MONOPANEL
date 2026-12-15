@@ -277,6 +277,15 @@ function records(domain) {
       const z = db.prepare('SELECT id FROM dns_zones WHERE zone = ?').get(String(a || '').toLowerCase());
       if (!z) throw new Error(`No DNS zone for ${a} on this server`);
       process.stdout.write(require('./services/dns').exportZone({ role: 'admin' }, z.id, { format: b === '--bind' ? 'bind' : 'cloudflare' }).text);
+    } else if (cmd === 'fixperms') {
+      // fixperms [username]: make site files readable by the web server again (fixes "403 Forbidden" on uploaded files)
+      const accounts = require('./services/accounts');
+      const rows = a ? db.prepare('SELECT * FROM users WHERE username = ?').all(String(a).toLowerCase()) : db.prepare(`SELECT * FROM users WHERE role = 'user' AND linux_user IS NOT NULL ORDER BY username`).all();
+      if (a && !rows.length) throw new Error(`No account named ${a}`);
+      for (const u of rows) {
+        const r = await accounts.fixPerms(u);
+        console.log(`${u.username}: ${r.fixed ? `${r.fixed} file(s)/folder(s) made readable by the web server` : 'permissions OK'}`);
+      }
     } else if (cmd === 'usage') {
       // usage [username]: count disk use now (home + extra folders + databases + VPS disks) and print it
       const accounts = require('./services/accounts');
@@ -288,7 +297,7 @@ function records(domain) {
         console.log(`${r.username}: ${mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(mb * 1024)} KB`}`);
       }
     } else {
-      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records, zonefile, usage');
+      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records, zonefile, usage, fixperms');
     }
     // Background jobs started by this command (e.g. AutoSSL) run in this process: let them finish first.
     if (require.cache[require.resolve('./lib/jobs')]) await require('./lib/jobs').idle();

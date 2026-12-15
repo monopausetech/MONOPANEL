@@ -3,7 +3,8 @@
 const fs = require('fs');
 const db = require('../db');
 const config = require('../config');
-const { run, mkdirp, service, DRY } = require('../lib/exec');
+const path = require('path');
+const { run, runAs, mkdirp, service, DRY } = require('../lib/exec');
 const { v, bad, fail, HttpError } = require('../lib/util');
 const auth = require('../lib/auth');
 const jail = require('../lib/jail');
@@ -171,6 +172,45 @@ async function terminate(user, log = () => {}) {
   log('Account removed');
 }
 
+// Site files must be readable by the web server: www-data is in each account's group and the home folder is 0750,
+// so group read (and group enter on folders) is what nginx needs. Files saved private (600) by older uploads,
+// archives or FTP clients answer "403 Forbidden". This adds group read/enter in the account's site folders and
+// never removes a permission. It runs as the account's own user, so it can only touch that account's files.
+// { under }: only that folder (and only if it lies in a site folder). Returns { fixed, folders }.
+async function fixPerms(u, { under } = {}) {
+  if (!u || !u.linux_user) return { fixed: 0, folders: [] };
+  const lu = u.linux_user;
+  const h = home(lu);
+  const roots = new Set([`${h}/public_html`]);
+  for (const d of db.prepare('SELECT doc_root FROM domains WHERE user_id = ? AND doc_root IS NOT NULL').all(u.id)) roots.add(path.resolve(String(d.doc_root)));
+  let folders = [...roots].filter((r) => r.startsWith(h + '/') && (DRY || fs.existsSync(r)));
+  if (under) {
+    const want = path.resolve(String(under));
+    folders = folders.some((r) => want === r || want.startsWith(r + '/')) ? [want] : [];
+  }
+  if (!folders.length) return { fixed: 0, folders };
+  // the web server must be in the account's group
+  const g = await run('id', ['-nG', 'www-data'], { allowFail: true });
+  if (!DRY && !String(g.stdout || '').split(/\s+/).includes(lu)) {
+    await run('usermod', ['-aG', lu, 'www-data'], { allowFail: true });
+    await service('reload', 'nginx').catch(() => {});
+  }
+  let fixed = 0;
+  for (const f of folders) {
+    // every folder from the home down to the site folder must be enterable by the group
+    for (let p = f; p.startsWith(h + '/') || p === h; p = path.dirname(p)) {
+      await runAs(lu, 'chmod', ['g+x', '--', p], { allowFail: true });
+      if (p === h) break;
+    }
+    const r = await runAs(lu, 'find', [f, '-xdev', '-user', lu,
+      '(', '-type', 'd', '!', '-perm', '-g=rx', '-print', '-exec', 'chmod', 'g+rx', '{}', '+', ')', '-o',
+      '(', '-type', 'f', '!', '-perm', '-g=r', '-print', '-exec', 'chmod', 'g+r', '{}', '+', ')'],
+    { allowFail: true, timeout: 600000 });
+    fixed += String(r.stdout || '').split('\n').filter(Boolean).length;
+  }
+  return { fixed, folders };
+}
+
 // Extra folders counted in an account's disk use (absolute paths, e.g. an app installed in /var/www).
 function usagePaths(u) {
   try { return JSON.parse(u.usage_paths || '[]').filter((p) => typeof p === 'string' && /^\/[^\0]+$/.test(p) && !p.includes('..')); } catch (_) { return []; }
@@ -242,6 +282,6 @@ function publicUser(u) {
 
 module.exports = {
   FEATURES, disabledFeatures, featureOn,
-  create, getUser, byUsername, setPassword, changePackage, suspend, unsuspend, terminate, refreshUsage, setUsagePaths, summary,
+  create, getUser, byUsername, setPassword, changePackage, suspend, unsuspend, terminate, refreshUsage, setUsagePaths, fixPerms, summary,
   getPackage, checkLimit, checkDisk, publicUser, home, linuxIds, provisionLinux, setLinuxPasswordHash, bandwidthUsed,
 };

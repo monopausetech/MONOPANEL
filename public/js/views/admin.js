@@ -92,7 +92,7 @@ export async function account(el, { id }) {
   const [u, pkgs, resellers] = await Promise.all([GET(B(`/accounts/${id}`)), GET(B('/packages')), isAdmin ? GET(A('/resellers')) : Promise.resolve([])]);
   const s = u.summary;
   el.innerHTML = pageHead({ title: u.username, icon: 'user', crumbs: '<a href="#/accounts">Accounts</a> /',
-    actions: `<button class="btn" data-act="login">${icon('log-in', 'sm')} Log in to panel</button>${u.status === 'suspended' ? `<button class="btn ok" data-act="unsuspend">Unsuspend</button>` : `<button class="btn light" data-act="suspend">${icon('pause', 'sm')} Suspend</button>`}<button class="btn light" data-act="backup">${icon('database-backup', 'sm')} Backup</button><button class="btn danger" data-act="terminate">${icon('trash-2', 'sm')} Terminate</button>` })
+    actions: `<button class="btn" data-act="login">${icon('log-in', 'sm')} Log in to panel</button>${u.status === 'suspended' ? `<button class="btn ok" data-act="unsuspend">Unsuspend</button>` : `<button class="btn light" data-act="suspend">${icon('pause', 'sm')} Suspend</button>`}<button class="btn light" data-act="backup">${icon('database-backup', 'sm')} Backup</button><button class="btn light" data-act="fixperms" title="Make the site files readable by the web server (fixes 403 Forbidden on uploaded files)">${icon('shield-check', 'sm')} Fix permissions</button><button class="btn danger" data-act="terminate">${icon('trash-2', 'sm')} Terminate</button>` })
     + (u.status === 'suspended' ? `<div class="notice danger">${icon('pause')} <div>Suspended${u.suspend_reason ? `: ${esc(u.suspend_reason)}` : ''}</div></div>` : '')
     + `<div class="grid2"><div class="card"><header><h2>Modify Account</h2></header><div class="body"><form class="form">
       ${fieldHtml({ name: 'email', label: 'Contact email', type: 'email', value: u.email || '' })}
@@ -110,6 +110,7 @@ export async function account(el, { id }) {
   f.onsubmit = async (e) => { e.preventDefault(); try { await PUT(B(`/accounts/${id}`), formValues(f)); toast('Account updated'); account(el, { id }); } catch (err) { toast(err.message, 'error'); } };
   onActions(el, {
     login: async () => { await POST(B(`/accounts/${id}/login`)); location.hash = '#/'; location.reload(); },
+    fixperms: async () => { try { const r = await POST(B(`/accounts/${id}/fixperms`)); toast(r.fixed ? `${r.fixed} file(s) and folder(s) made readable by the web server` : 'Permissions are already fine'); } catch (err) { toast(err.message, 'error'); } },
     suspend: () => formModal({ title: `Suspend ${u.username}`, fields: [{ name: 'reason', label: 'Reason (shown to the user)', placeholder: 'Unpaid invoice' }], submit: 'Suspend', danger: true,
       onSubmit: async (v) => { await POST(B(`/accounts/${id}/suspend`), v); toast('Suspended'); account(el, { id }); } }),
     unsuspend: async () => { await POST(B(`/accounts/${id}/unsuspend`)); toast('Unsuspended'); account(el, { id }); },

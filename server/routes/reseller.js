@@ -62,6 +62,7 @@ r.put('/accounts/:id', ar(async (req, res) => {
   if (req.body.disable2fa) db.prepare('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?').run(u.id);
   auth.audit(req, 'reseller.account.modify', u.username); ok(res);
 }));
+r.post('/accounts/:id/fixperms', ar(async (req, res) => { const u = mine(req, req.params.id); const out = await accounts.fixPerms(u); auth.audit(req, 'reseller.account.fixperms', u.username); res.json(out); }));
 r.post('/accounts/:id/suspend', ar(async (req, res) => { const u = mine(req, req.params.id); await accounts.suspend(u, req.body.reason); auth.audit(req, 'reseller.account.suspend', u.username); ok(res); }));
 r.post('/accounts/:id/unsuspend', ar(async (req, res) => { const u = mine(req, req.params.id); await accounts.unsuspend(u); ok(res); }));
 r.delete('/accounts/:id', ar(async (req, res) => {
