@@ -51,6 +51,7 @@ const log = (req, action, detail) => auth.audit(req, action, detail);
 
 r.get('/summary', (req, res) => res.json(accounts.summary(U(req))));
 r.get('/php', (req, res) => res.json({ versions: system.phpVersions(), default: web.defaultPhp(), iniKeys: web.INI_KEYS }));
+r.get('/php/extensions', ar(async (req, res) => res.json(await require('../services/php').loadedByVersion())));
 
 // ---------- Domains ----------
 r.get('/domains', (req, res) => res.json(domains.list(U(req))));

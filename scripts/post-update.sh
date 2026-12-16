@@ -10,3 +10,5 @@ node server/cli.js rebuild >/dev/null 2>&1 || true
 bash scripts/setup-roundcube.sh >/dev/null 2>&1 || true
 # v1.3.2+: site files uploaded by older releases were saved private (600) and answered 403 Forbidden
 node server/cli.js fixperms >/dev/null 2>&1 || true
+# v1.3.5+: GMP, bz2, pgsql, ldap, tidy, imap, apcu, memcached… for every installed PHP version (and anything the old installer skipped)
+bash scripts/setup-php.sh >/dev/null 2>&1 || true

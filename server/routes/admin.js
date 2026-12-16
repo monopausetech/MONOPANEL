@@ -137,6 +137,15 @@ r.post('/services/:name/:action', ar(async (req, res) => {
   await service(req.params.action, s.name); auth.audit(req, 'service', `${req.params.action} ${s.name}`); ok(res);
 }));
 r.get('/php', (req, res) => res.json({ versions: system.phpVersions(), default: web.defaultPhp() }));
+// WHM → PHP Versions & Extensions
+const phpSvc = require('../services/php');
+r.get('/php/versions', ar(async (req, res) => res.json(await phpSvc.versions())));
+r.post('/php/versions/:v/install', ar(async (req, res) => { auth.audit(req, 'php.install', req.params.v); res.json({ jobId: jobs.create({ type: 'php', title: `Install PHP ${req.params.v}` }, ({ log }) => phpSvc.installVersion(req.params.v, log)) }); }));
+r.post('/php/versions/:v/remove', ar(async (req, res) => { phpSvc.checkRemoveVersion(req.params.v); auth.audit(req, 'php.remove', req.params.v); res.json({ jobId: jobs.create({ type: 'php', title: `Remove PHP ${req.params.v}` }, ({ log }) => phpSvc.removeVersion(req.params.v, log)) }); }));
+r.get('/php/:v/extensions', ar(async (req, res) => res.json(await phpSvc.extensions(req.params.v))));
+r.post('/php/:v/extensions/:name', ar(async (req, res) => { await phpSvc.setModule(req.params.v, req.params.name, !!req.body.on); auth.audit(req, 'php.extension', `${req.params.v} ${req.params.name} ${req.body.on ? 'on' : 'off'}`); ok(res); }));
+r.post('/php/:v/packages', ar(async (req, res) => { const list = [].concat(req.body.packages || []); if (!list.length) fail(400, 'Choose an extension to install'); auth.audit(req, 'php.package.install', `${req.params.v} ${list.join(' ')}`); res.json({ jobId: jobs.create({ type: 'php', title: `PHP ${req.params.v}: install ${list.join(', ')}` }, ({ log }) => phpSvc.installPackages(req.params.v, list, log)) }); }));
+r.post('/php/:v/packages/remove', ar(async (req, res) => { phpSvc.checkRemovePackage(req.params.v, req.body.package); auth.audit(req, 'php.package.remove', `${req.params.v} ${req.body.package}`); res.json({ jobId: jobs.create({ type: 'php', title: `PHP ${req.params.v}: remove ${req.body.package}` }, ({ log }) => phpSvc.removePackage(req.params.v, req.body.package, log)) }); }));
 
 // ---------- Firewall ----------
 r.get('/firewall', ar(async (req, res) => res.json(await firewall.status())));

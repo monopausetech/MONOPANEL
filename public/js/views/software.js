@@ -9,6 +9,17 @@ export async function multiphp(el) {
       { label: 'Domain', render: (d) => `<b>${esc(d.domain)}</b>` },
       { label: 'PHP Version', render: (d) => `<select class="input" style="max-width:160px" data-php="${d.id}">${php.versions.map((v) => `<option ${v === d.php_version ? 'selected' : ''}>${v}</option>`).join('')}</select>` },
       { label: 'Handler', render: (d) => `<label class="check small"><input type="checkbox" data-ht="${d.id}" ${d.htaccess ? 'checked' : ''}> .htaccess support (Apache)</label>` }], rows: list, empty: 'No PHP sites.' })}</div></div>`;
+  const extBox = document.createElement('div');
+  extBox.className = 'card mt';
+  extBox.innerHTML = '<header><h2>Extensions in each PHP version</h2></header><div class="body small muted">Loading…</div>';
+  el.appendChild(extBox);
+  GET(U('/php/extensions')).then((byVer) => {
+    const vers = Object.keys(byVer).sort((a, b) => parseFloat(b) - parseFloat(a));
+    $('.body', extBox).innerHTML = `<p class="small muted">Your sites can use these extensions on each version. Need one that isn't listed? Ask your hosting provider to install it.</p>
+      <input class="input mb" style="max-width:260px" placeholder="Search, e.g. gmp" data-extq>
+      ${vers.map((v) => `<div class="mb"><b>PHP ${esc(v)}</b> <span class="small muted">(${byVer[v].length})</span><div class="small" style="line-height:1.9">${byVer[v].map((m) => `<span class="badge" data-ext="${esc(m)}">${esc(m)}</span>`).join(' ')}</div></div>`).join('')}`;
+    $('[data-extq]', extBox).oninput = (e) => { const q = e.target.value.trim().toLowerCase(); extBox.querySelectorAll('[data-ext]').forEach((b) => { b.style.display = !q || b.dataset.ext.includes(q) ? '' : 'none'; }); };
+  }).catch(() => { extBox.remove(); });
   bindOnce(el, 'change', 'php', async (e) => {
     const s = e.target.closest('[data-php]'), h = e.target.closest('[data-ht]');
     try {

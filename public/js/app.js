@@ -15,6 +15,7 @@ import * as mailV from './views/mailmore.js';
 import * as webV from './views/webtools.js';
 
 import * as newV from './views/newtools.js';
+import * as phpV from './views/php.js';
 import { USER_GROUPS, ADMIN_NAV, RESELLER_NAV } from './catalog.js';
 import { applyDisplay, uiTheme, renderMeridianShell, setActive, bindPaletteKeys, switchTheme, canUse } from './meridian/shell.js';
 import * as merDash from './meridian/dashboard.js';
@@ -225,6 +226,7 @@ function registerUserRoutes(mer) {
 function registerAdminRoutes() {
   route('/', adminV.dashboard);
   route('/services', adminV.services);
+  route('/php', phpV.phpAdmin);
   route('/terminal', (el, p) => termV.render(el, { ...p, target: 'shell', admin: true }));
   route('/files', (el, p) => filesV.render(el, { ...p, base: '/api/admin/files', label: 'Server /' }));
   route('/accounts', adminV.accounts);

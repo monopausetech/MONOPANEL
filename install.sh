@@ -105,10 +105,10 @@ else
 fi
 apt-get update -qq
 for v in $PHP_VERSIONS; do
-  pkgs=""
-  for ext in fpm cli common mysql curl mbstring xml zip gd bcmath intl readline opcache sqlite3 soap imagick redis; do pkgs="$pkgs php${v}-${ext}"; done
-  apt-get install -y -qq $pkgs >/dev/null 2>&1 || apt-get install -y -qq php${v}-fpm php${v}-cli php${v}-mysql php${v}-curl php${v}-mbstring php${v}-xml php${v}-zip php${v}-gd php${v}-bcmath php${v}-intl >/dev/null 2>&1 || warn "PHP ${v} not available"
-  [ -d /etc/php/$v/fpm ] && ok "PHP $v"
+  # GMP, imagick, redis, soap, intl, pgsql, ldap… installed one by one (scripts/setup-php.sh), so a package that
+  # doesn't exist for one version never leaves that version with only a minimal set
+  bash "$SRC_DIR/scripts/setup-php.sh" "$v" 2>&1 | sed 's/^/  /' || true
+  if [ -d /etc/php/$v/fpm ]; then ok "PHP $v"; else warn "PHP ${v} not available"; fi
 done
 DEFAULT_PHP=$(ls /etc/php | grep -E '^[0-9]\.[0-9]$' | sort -V | tail -1)
 [ -n "$DEFAULT_PHP" ] || die "No PHP version could be installed"

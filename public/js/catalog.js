@@ -81,7 +81,7 @@ export const USER_ACTIONS = [
 ];
 
 export const ADMIN_NAV = [
-  ['Server', [['Dashboard', 'gauge', '#/'], ['Service Manager', 'server-cog', '#/services'], ['Process Manager', 'cpu', '#/processes'], ['Disk Usage', 'hard-drive', '#/diskusage'], ['Terminal', 'terminal', '#/terminal'], ['File Manager', 'folder-tree', '#/files'], ['Power Options', 'power', '#/power']]],
+  ['Server', [['Dashboard', 'gauge', '#/'], ['Service Manager', 'server-cog', '#/services'], ['PHP Versions & Extensions', 'layers', '#/php'], ['Process Manager', 'cpu', '#/processes'], ['Disk Usage', 'hard-drive', '#/diskusage'], ['Terminal', 'terminal', '#/terminal'], ['File Manager', 'folder-tree', '#/files'], ['Power Options', 'power', '#/power']]],
   ['Accounts', [['List Accounts', 'users', '#/accounts'], ['Create Account', 'user-plus', '#/accounts/new'], ['Packages', 'package', '#/packages'], ['Feature Manager', 'toggle-right', '#/features'], ['Resellers', 'briefcase', '#/resellers'], ['cPanel Transfer', 'cloud-download', '#/transfer']]],
   ['VPS', [['VPS Servers', 'boxes', '#/vps']]],
   ['DNS', [['DNS Zones', 'list', '#/dns']]],
@@ -96,6 +96,7 @@ export const ADMIN_ACTIONS = [
   ['Create Package', 'package', '#/packages?new=1', 'package plan limits'],
   ['Transfer from cPanel', 'cloud-download', '#/transfer', 'import migrate cpanel whm transfer'],
   ['Restart a Service', 'server-cog', '#/services', 'restart nginx mysql postfix service'],
+  ['Install a PHP Extension', 'layers', '#/php', 'php extension gmp imagick redis ioncube version install multiphp easyapache'],
   ['View Mail Queue', 'mails', '#/mailqueue', 'mail queue postfix stuck email'],
   ['Unban an IP', 'shield-alert', '#/bruteforce', 'fail2ban unban blocked brute force'],
   ['Open Root Terminal', 'terminal', '#/terminal', 'terminal root shell ssh'],
