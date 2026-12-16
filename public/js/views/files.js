@@ -506,28 +506,81 @@ export async function render(el, { base, label = 'Home', path: startPath }) {
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', async (e) => { e.preventDefault(); drop.classList.remove('over'); const { files, rel } = await collectDrop(e.dataTransfer); send(files, rel); });
+    // Files go up in 8 MB pieces, two files at a time. A piece that fails (dropped connection, timeout, server
+    // busy) is sent again with a growing pause, so big files get through slow or unstable connections.
+    const CHUNK = 8 * 1048576;
+    const queue = [];
+    let active = 0;
+    const leaveGuard = (e) => { e.preventDefault(); e.returnValue = ''; };
     function send(files, relFn) {
+      const ow = $('[data-ow]', up).checked;
       for (const f of files) {
         const row = document.createElement('div'); row.className = 'up-row';
         const shown = relFn ? relFn(f) : f.name;
-        row.innerHTML = `<div class="up-name">${icon('file', 'sm')} <span class="mono">${esc(shown)}</span><span class="muted">${fmtSize(f.size)}</span><span class="grow"></span><span data-pct>0%</span></div><div class="bar"><i style="width:0"></i></div>`;
+        row.innerHTML = `<div class="up-name">${icon('file', 'sm')} <span class="mono">${esc(shown)}</span><span class="muted">${fmtSize(f.size)}</span><span class="grow"></span><span data-pct>Waiting…</span></div><div class="bar"><i style="width:0"></i></div>`;
         $('[data-list]', up).prepend(row);
-        const fd = new FormData();
-        fd.append('dir', S.cwd);
-        fd.append('overwrite', $('[data-ow]', up).checked ? '1' : '0');
-        if (relFn) fd.append('path_files_0', shown);
-        fd.append('files', f, f.name);
+        queue.push({ f, row, rel: relFn ? shown : '', ow });
+      }
+      pump();
+    }
+    function pump() {
+      while (active < 2 && queue.length) {
+        const job = queue.shift();
+        if (!active) window.addEventListener('beforeunload', leaveGuard);
+        active++;
+        uploadOne(job).finally(() => { active--; if (!active && !queue.length) window.removeEventListener('beforeunload', leaveGuard); pump(); });
+      }
+    }
+    async function uploadOne({ f, row, rel, ow }) {
+      const pct = $('[data-pct]', row); const bar = $('.bar i', row);
+      const show = (done) => { const p = f.size ? Math.min(100, Math.floor((done / f.size) * 100)) : 100; bar.style.width = `${p}%`; pct.textContent = `${p}%`; };
+      const id = ((self.crypto && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+      let offset = 0; let stuck = 0;
+      try {
+        for (;;) {
+          const blob = f.slice(offset, Math.min(offset + CHUNK, f.size));
+          const r = await pieceWithRetry({ id, f, rel, ow, offset, blob }, (loaded) => show(offset + loaded), pct);
+          if (r.done) break;
+          stuck = r.received > offset ? 0 : stuck + 1;
+          if (stuck > 3) throw new Error('The upload is not moving forward');
+          offset = r.received;
+        }
+        bar.style.width = '100%'; pct.textContent = 'Complete'; row.classList.add('ok');
+      } catch (err) {
+        pct.textContent = err.message || 'Failed'; row.classList.add('err'); bar.classList.add('danger');
+      }
+    }
+    async function pieceWithRetry(p, onProgress, pct) {
+      for (let attempt = 0; ; attempt++) {
+        try { return await piece(p, onProgress); } catch (err) {
+          if (!err.retry || attempt >= 8) throw err;
+          const wait = Math.min(30, 2 ** attempt);
+          pct.textContent = `Connection problem — retrying in ${wait}s…`;
+          await new Promise((res) => setTimeout(res, wait * 1000));
+        }
+      }
+    }
+    function piece({ id, f, rel, ow, offset, blob }, onProgress) {
+      return new Promise((resolve, reject) => {
+        const qs = new URLSearchParams({ id, name: f.name, size: String(f.size), offset: String(offset), dir: S.cwd, rel, overwrite: ow ? '1' : '0' });
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', `${base}/upload`); xhr.setRequestHeader('X-Requested-With', 'MonoPanel');
-        xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) { const p = Math.round((ev.loaded / ev.total) * 100); $('.bar i', row).style.width = `${p}%`; $('[data-pct]', row).textContent = `${p}%`; } };
+        xhr.open('POST', `${base}/upload-chunk?${qs}`);
+        xhr.setRequestHeader('X-Requested-With', 'MonoPanel');
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.timeout = 10 * 60 * 1000;
+        xhr.upload.onprogress = (ev) => { if (ev.lengthComputable) onProgress(ev.loaded); };
+        const fail = (message, retry) => { const e = new Error(message); e.retry = retry; reject(e); };
         xhr.onload = () => {
           let r = {}; try { r = JSON.parse(xhr.responseText); } catch (_) {}
-          if (xhr.status >= 400) { $('[data-pct]', row).textContent = r.error || `Failed (${xhr.status})`; row.classList.add('err'); $('.bar i', row).classList.add('danger'); }
-          else { $('[data-pct]', row).textContent = 'Complete'; row.classList.add('ok'); }
+          if (xhr.status === 409 && typeof r.received === 'number') return resolve({ received: r.received });
+          if (xhr.status >= 200 && xhr.status < 300) return resolve(r);
+          if ([0, 408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524].includes(xhr.status)) return fail(r.error || `Server busy (${xhr.status})`, true);
+          fail(r.error || `Failed (${xhr.status})`, false);
         };
-        xhr.onerror = () => { $('[data-pct]', row).textContent = 'Network error'; row.classList.add('err'); };
-        xhr.send(fd);
-      }
+        xhr.onerror = () => fail('Connection lost', true);
+        xhr.ontimeout = () => fail('Timed out', true);
+        xhr.send(blob);
+      });
     }
     if (initial) send(initial.files, initial.rel);
   }

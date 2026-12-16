@@ -75,6 +75,11 @@ app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
 });
 
 const server = http.createServer(app);
+// Node drops any request not fully received in 5 minutes by default. nginx streams uploads to the panel as they
+// arrive (proxy_request_buffering off), so a big file on a slow line was cut off midway. The panel only listens
+// on 127.0.0.1 behind nginx (which has its own idle timeouts), so the whole-request limit is turned off.
+server.requestTimeout = 0;
+server.headersTimeout = 65000;
 require('./terminal').attach(server);
 
 // ---- Schedulers ----
@@ -85,6 +90,7 @@ function every(ms, fn, delay = 10000) {
 const bandwidth = require('./lib/bandwidth');
 every(60 * 1000, bandwidth.collect, 15000);
 every(10 * 60 * 1000, () => require('./services/accounts').refreshUsage(), 20000);
+every(60 * 60 * 1000, () => require('./services/files').sweepUploads(), 5 * 60000);
 every(12 * 3600 * 1000, () => require('./services/ssl').sweep(), 5 * 60000);
 every(10 * 60000, () => require('./services/ssl').autoSsl(), 2 * 60000);   // SSL appears by itself once DNS points here
 every(5 * 60 * 1000, () => require('./services/backups').scheduledTick(), 60000);

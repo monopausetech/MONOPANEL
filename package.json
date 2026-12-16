@@ -1,6 +1,6 @@
 {
   "name": "monopanel",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Self-hosted hosting control panel: websites, apps, VPS containers, databases, terminal",
   "main": "server/index.js",
   "private": true,

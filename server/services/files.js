@@ -190,6 +190,20 @@ async function extract(scope, rel, destRel) {
 }
 
 // Place an uploaded temp file (already on disk) into the scope.
+async function uploadExists(scope, dirRel, filename) { return exists(scope, path.join(abs(scope, dirRel), safeName(filename))); }
+
+// Upload pieces (and multer temp files) left behind by uploads that never finished: removed after a day.
+function sweepUploads(maxAgeMs = 24 * 3600 * 1000) {
+  let names = [];
+  try { names = fs.readdirSync(config.uploadDir); } catch (_) { return; }
+  const cutoff = Date.now() - maxAgeMs;
+  for (const n of names) {
+    if (!/^(part|up)-/.test(n)) continue;
+    const p = path.join(config.uploadDir, n);
+    try { if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true }); } catch (_) {}
+  }
+}
+
 async function placeUpload(scope, tmpFile, dirRel, filename, { overwrite = true, uid, gid } = {}) {
   const dest = path.join(abs(scope, dirRel), safeName(filename));
   if (!overwrite && (await exists(scope, dest))) bad(`${filename} already exists`);
@@ -231,4 +245,4 @@ async function search(scope, rel, q) {
   return r.stdout.split('\0').filter(Boolean).slice(0, 300).map((l) => { const [t, s, ...p] = l.split('\t'); return { type: t === 'd' ? 'dir' : 'file', size: +s, path: relOf(scope, p.join('\t')) }; });
 }
 
-module.exports = { scopeForUser, scopeRoot, scopeVps, list, tree, read, write, createFile, createFolder, rename, copy, move, remove, listTrash, restore, emptyTrash, chmod, compress, extract, placeUpload, downloadStream, downloadFolderStream, diskUsage, search, exec: x };
+module.exports = { scopeForUser, scopeRoot, scopeVps, list, tree, read, write, createFile, createFolder, rename, copy, move, remove, listTrash, restore, emptyTrash, chmod, compress, extract, placeUpload, uploadExists, sweepUploads, downloadStream, downloadFolderStream, diskUsage, search, exec: x };
