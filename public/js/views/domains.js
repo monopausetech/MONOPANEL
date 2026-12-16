@@ -62,10 +62,31 @@ export async function detail(el, { id, tab = 'overview', embed = false }) {
 
   if (tab === 'overview') {
     const home = state.me.info.home;
+    if (['php', 'laravel', 'static'].includes(d.type) && d.kind !== 'alias') {
+      GET(U(`/domains/${id}/site-check`)).then((c) => {
+        if (!c || c.ok || !box.isConnected) return;
+        const short = (p) => esc(String(p || '').replace(home, '~'));
+        const what = c.fix ? (c.fix.kind === 'laravel' ? `Found a Laravel app in <span class="mono">${short(c.fix.appRoot)}</span>.`
+          : c.fix.kind === 'folder' ? `Found the site in <span class="mono">${short(c.fix.docRoot)}</span>.` : `The site is still zipped: <span class="mono">${short(c.fix.extract)}</span>.`)
+          : c.candidates && c.candidates.length ? `Home pages were found in: ${c.candidates.slice(0, 4).map((p) => `<span class="mono">${short(p)}</span>`).join(', ')}. Choose one in Settings → Document root.` : 'Upload your site (with its index.html or index.php) into the folder above.';
+        const n = document.createElement('div');
+        n.className = 'notice warn';
+        n.innerHTML = `${icon('triangle-alert')} <div><b>Visitors see “403 Forbidden”: there is no home page in <span class="mono">${short(c.docRoot)}</span>.</b><br>${what}${c.fix ? ` <button class="btn sm" data-sitefix>${icon('wand-sparkles', 'sm')} ${c.fix.kind === 'archive' ? 'Extract and fix' : 'Use that folder'}</button>` : ''}</div>`;
+        box.prepend(n);
+        const btn = $('[data-sitefix]', n);
+        if (btn) btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const r = await POST(U(`/domains/${id}/site-fix`));
+            watchJob(r.jobId, { title: `Fixing ${d.domain}`, onDone: () => reload() });
+          } catch (err) { btn.disabled = false; toast(err.message, 'error'); }
+        };
+      }).catch(() => {});
+    }
     box.innerHTML = `<div class="grid2"><div class="card"><header><h2>Site</h2></header><div class="body"><dl class="kv">
       <dt>Type</dt><dd>${esc(TYPE_LABEL[d.type])}</dd>
       ${d.doc_root && !['proxy', 'vps', 'redirect'].includes(d.type) ? `<dt>Document root</dt><dd class="mono"><a href="#/files?path=${encodeURIComponent(d.doc_root.replace(home, '') || '/')}">${esc(d.doc_root)}</a></dd>` : ''}
-      ${d.app_root && d.app_root !== d.doc_root ? `<dt>App root</dt><dd class="mono">${esc(d.app_root)}</dd>` : ''}
+      ${d.app_root && d.app_root !== d.doc_root && ['laravel', 'node', 'python'].includes(d.type) ? `<dt>App root</dt><dd class="mono">${esc(d.app_root)}</dd>` : ''}
       ${['php', 'laravel'].includes(d.type) ? `<dt>PHP</dt><dd>${esc(d.php_version)} ${d.htaccess ? '· Apache .htaccess on' : '· Nginx'}</dd>` : ''}
       ${isApp ? `<dt>Internal port</dt><dd>${d.app_port}</dd><dt>Start command</dt><dd class="mono">${esc(d.app_cmd)}</dd><dt>Status</dt><dd>${statusBadge(d.status.app)}</dd>` : ''}
       ${d.type === 'proxy' ? `<dt>Proxies to</dt><dd class="mono">${esc(d.proxy_target)}</dd>` : ''}
@@ -163,7 +184,8 @@ export async function detail(el, { id, tab = 'overview', embed = false }) {
 }
 
 export function laravelPanel(box, d, reload) {
-  box.innerHTML = `<div class="grid2"><div class="card"><header><h2>Workers</h2></header><div class="body">
+  box.innerHTML = `<div class="card mb"><header><h2>Set up / repair</h2><span class="grow"></span><button class="btn" data-lsetup>${icon('wand-sparkles', 'sm')} Set up / repair app</button></header><div class="body small muted">Creates the storage folders, installs PHP packages (composer), creates .env and APP_KEY, builds the JS/CSS (Vite or Mix), links storage, clears caches copied from another computer, checks the database and tests the site. Safe to run again; it never changes your database.</div></div>
+  <div class="grid2"><div class="card"><header><h2>Workers</h2></header><div class="body">
     <label class="check"><span class="switch"><input type="checkbox" data-q ${d.laravel_queue ? 'checked' : ''}><i></i></span> Queue worker (php artisan queue:work, auto-restart)</label>
     <label class="check mt"><span class="switch"><input type="checkbox" data-s ${d.laravel_scheduler ? 'checked' : ''}><i></i></span> Task scheduler (schedule:run every minute)</label>
     <div class="mt small muted">App root: <span class="mono">${esc(d.app_root)}</span> · PHP ${esc(d.php_version)} · Queue status: ${statusBadge(d.status.queue || 'inactive')}</div>
@@ -172,6 +194,7 @@ export function laravelPanel(box, d, reload) {
       <div class="input-group"><span class="addon mono">php artisan</span><input class="input mono" data-cmd placeholder="migrate --force"><button class="btn" data-run>${icon('play', 'sm')} Run</button></div>
       <div class="btn-row mt">${['migrate --force', 'optimize:clear', 'config:cache', 'route:cache', 'view:cache', 'storage:link', 'key:generate --force', 'queue:restart', 'about'].map((c) => `<button class="btn xs light" data-quick="${c}">${c}</button>`).join('')}</div>
       <pre class="log mt hidden" data-out></pre></div></div></div>`;
+  $('[data-lsetup]', box).onclick = async () => { try { const r = await POST(U(`/domains/${d.id}/laravel-setup`)); watchJob(r.jobId, { title: `Setting up ${d.domain}`, onDone: () => reload() }); } catch (err) { toast(err.message, 'error'); } };
   $('[data-q]', box).onchange = async (e) => { try { await PUT(U(`/domains/${d.id}`), { laravelQueue: e.target.checked }); toast('Queue worker updated'); } catch (err) { toast(err.message, 'error'); e.target.checked = !e.target.checked; } };
   $('[data-s]', box).onchange = async (e) => { try { await PUT(U(`/domains/${d.id}`), { laravelScheduler: e.target.checked }); toast('Scheduler updated'); } catch (err) { toast(err.message, 'error'); e.target.checked = !e.target.checked; } };
   $('[data-env]', box).onclick = async (e) => { e.preventDefault(); const { openEditor } = await import('./files.js'); openEditor('/api/u/files', ((d.app_root || '') + '/.env').replace(state.me.info.home, '')).catch((err) => toast(err.message, 'error')); };

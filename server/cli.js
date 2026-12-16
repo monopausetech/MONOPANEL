@@ -277,6 +277,21 @@ function records(domain) {
       const z = db.prepare('SELECT id FROM dns_zones WHERE zone = ?').get(String(a || '').toLowerCase());
       if (!z) throw new Error(`No DNS zone for ${a} on this server`);
       process.stdout.write(require('./services/dns').exportZone({ role: 'admin' }, z.id, { format: b === '--bind' ? 'bind' : 'cloudflare' }).text);
+    } else if (cmd === 'siteroot') {
+      // siteroot <domain> [--apply]: find where a site's home page really is (fixes "403 Forbidden") and point the domain there
+      const domains = require('./services/domains');
+      const d = db.prepare('SELECT * FROM domains WHERE domain = ?').get(String(a || '').toLowerCase());
+      if (!d) throw new Error(`No domain named ${a}`);
+      const u = db.prepare('SELECT * FROM users WHERE id = ?').get(d.user_id);
+      const r = b === '--apply' ? await domains.fixSite(u, d, { log: (t) => console.log(`  ${t}`) }) : await domains.checkSite(u, d);
+      if (r.ok && !r.changed) console.log(`${d.domain}: OK — home page ${r.homePage || ''} in ${r.docRoot}`);
+      else if (r.changed) console.log(`${d.domain}: fixed — ${r.reason}${r.extracted ? ` (extracted ${r.extracted})` : ''}; now served from ${r.docRoot}${r.type === 'laravel' ? ' as a Laravel app' : ''}${r.fix && r.fix.note ? `\n  Note: ${r.fix.note}` : ''}`);
+      else console.log(`${d.domain}: ${r.reason || 'not a file-based site'}${r.fix ? ` — run with --apply to fix` : r.candidates && r.candidates.length ? `\n  Pick one in Domains → ${d.domain} → Settings → Document root:\n  ${r.candidates.join('\n  ')}` : ''}`);
+    } else if (cmd === 'laravel') {
+      // laravel <domain>: set up / repair a Laravel site (composer, .env, APP_KEY, JS build, storage link, caches, DB check)
+      const d = db.prepare(`SELECT * FROM domains WHERE domain = ? AND type = 'laravel'`).get(String(a || '').toLowerCase());
+      if (!d) throw new Error(`No Laravel site named ${a}`);
+      await require('./services/apps').laravelSetup(d, (t) => console.log(t));
     } else if (cmd === 'fixperms') {
       // fixperms [username]: make site files readable by the web server again (fixes "403 Forbidden" on uploaded files)
       const accounts = require('./services/accounts');
@@ -297,7 +312,7 @@ function records(domain) {
         console.log(`${r.username}: ${mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round(mb * 1024)} KB`}`);
       }
     } else {
-      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records, zonefile, usage, fixperms');
+      console.log('Commands: create-admin, reset-password, disable-2fa, set, get, rebuild, provision, records, zonefile, usage, fixperms, siteroot, laravel');
     }
     // Background jobs started by this command (e.g. AutoSSL) run in this process: let them finish first.
     if (require.cache[require.resolve('./lib/jobs')]) await require('./lib/jobs').idle();

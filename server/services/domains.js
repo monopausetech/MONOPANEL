@@ -1,5 +1,7 @@
 'use strict';
 // Domains, subdomains, aliases (parked) and their site type.
+const fs = require('fs');
+const path = require('path');
 const db = require('../db');
 const config = require('../config');
 const settings = require('../lib/settings');
@@ -242,4 +244,72 @@ async function deleteRedirect(user, id) {
   await web.applyDomain(r.domain_id);
 }
 
-module.exports = { list, get, byName, create, update, remove, listRedirects, addRedirect, deleteRedirect, TYPES, resolveDocRoot, redact };
+// ---- Site doctor: "403 Forbidden" on a site almost always means its folder has no home page, because the site
+// was uploaded into a subfolder (zips often hold one top folder) or is a Laravel app whose page is in public/.
+// checkSite finds where the site really is; fixSite points the domain there. Files are never moved or deleted.
+const HOME_PAGES = ['index.php', 'index.html', 'index.htm', 'default.html', 'default.htm', 'home.html', 'home.htm'];
+async function checkSite(user, d) {
+  if (!['php', 'laravel', 'static'].includes(d.type) || d.kind === 'alias' || !d.doc_root) return { ok: true, applicable: false };
+  const root = d.doc_root.replace(/\/+$/, '');
+  const names = ['artisan', ...HOME_PAGES].flatMap((n, i) => (i ? ['-o', '-name', n] : ['-name', n]));
+  const r = await runAs(user.linux_user, 'find', [root, '-maxdepth', '5',
+    '(', '-name', 'node_modules', '-o', '-name', 'vendor', '-o', '-name', '.git', '-o', '-name', '.trash', ')', '-prune', '-o',
+    '-type', 'f', '(', ...names, '-o', '-iname', '*.zip', '-o', '-iname', '*.tar.gz', '-o', '-iname', '*.tgz', ')', '-print'],
+  { allowFail: true, timeout: 60000 });
+  const found = String(r.stdout || '').split('\n').filter((p) => p.startsWith(root + '/'));
+  const rel = (p) => p.slice(root.length + 1);
+  const depth = (p) => rel(p).split('/').length;
+  const has = (p) => found.includes(p);
+  const homePage = found.find((p) => depth(p) === 1 && HOME_PAGES.includes(path.basename(p)));
+  const isLaravelRoot = d.type === 'laravel' && has(`${root}/index.php`);
+  if (homePage || isLaravelRoot) return { ok: true, applicable: true, docRoot: root, homePage: homePage ? path.basename(homePage) : 'index.php' };
+  const out = { ok: false, applicable: true, docRoot: root, fix: null, candidates: [], archives: [] };
+  // a Laravel app anywhere inside: <app>/artisan + <app>/public/index.php
+  const laravel = found.filter((p) => path.basename(p) === 'artisan' && has(`${path.dirname(p)}/public/index.php`))
+    .map((p) => path.dirname(p)).sort((a, b) => a.length - b.length);
+  if (laravel.length) {
+    const app = laravel[0];
+    out.fix = { type: 'laravel', docRoot: `${app}/public`, appRoot: app, kind: 'laravel',
+      note: has(`${app}/vendor/autoload.php`) || fs.existsSync(`${app}/vendor/autoload.php`) ? '' : 'The app has no vendor folder yet: run "composer install" in it (Terminal), and make sure its .env exists.' };
+  }
+  // folders holding a home page, shallowest first
+  const dirs = [...new Set(found.filter((p) => HOME_PAGES.includes(path.basename(p)) && depth(p) > 1).map((p) => path.dirname(p)))]
+    .filter((p) => !laravel.some((a) => p === `${a}/public` || p.startsWith(`${a}/`)))
+    .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
+  out.candidates = dirs.slice(0, 10);
+  if (!out.fix && dirs.length) {
+    const top = dirs.filter((p) => p.split('/').length === dirs[0].split('/').length);
+    if (top.length === 1) out.fix = { docRoot: top[0], kind: 'folder' };
+  }
+  out.archives = found.filter((p) => depth(p) === 1 && /\.(zip|tar\.gz|tgz)$/i.test(p));
+  if (!out.fix && !dirs.length && out.archives.length === 1) out.fix = { extract: out.archives[0], kind: 'archive' };
+  out.reason = out.fix ? (out.fix.kind === 'laravel' ? `This is a Laravel app in ${rel(out.fix.appRoot)}/` : out.fix.kind === 'folder' ? `The site is in the subfolder ${rel(out.fix.docRoot)}/`
+    : `The site is still zipped (${rel(out.fix.extract)})`) : dirs.length ? `Several subfolders have a home page: ${dirs.slice(0, 4).map(rel).join(', ')}` : 'There is no home page (index.html or index.php) in the site folder';
+  return out;
+}
+
+// Apply what checkSite found: extract a lone archive, then point the domain at the folder with the home page.
+async function fixSite(user, d, { depth = 0, log = () => {} } = {}) {
+  const c = await checkSite(user, d);
+  if (c.ok || !c.fix) { log(c.ok ? `✔ ${d.domain} has a home page (${c.homePage}) in ${c.docRoot}` : `! ${c.reason}`); return { ...c, changed: false }; }
+  log(`→ ${c.reason}`);
+  if (c.fix.kind === 'archive') {
+    if (depth) return { ...c, changed: false };
+    const filesSvc = lazy('files');
+    const scope = filesSvc.scopeForUser(user);
+    const home = accounts.home(user.linux_user);
+    log(`→ Extracting ${path.basename(c.fix.extract)}…`);
+    await filesSvc.extract(scope, c.fix.extract.slice(home.length), c.docRoot.slice(home.length) || '/');
+    const after = await fixSite(user, get(user, d.id), { depth: 1, log });
+    return { ...after, extracted: c.fix.extract, changed: true };
+  }
+  const input = c.fix.kind === 'laravel' ? { type: 'laravel', docRoot: c.fix.docRoot } : { docRoot: c.fix.docRoot };
+  const nd = await update(user, d, input);
+  log(`✔ ${d.domain} now opens ${nd.doc_root}${nd.type === 'laravel' ? ' (Laravel: only public/ is reachable from the web)' : ''}`);
+  await accounts.fixPerms(user).catch(() => {});
+  let setup = null;
+  if (nd.type === 'laravel') setup = await lazy('apps').laravelSetup(get(user, d.id), log);
+  return { ...c, changed: true, docRoot: nd.doc_root, type: nd.type, setup };
+}
+
+module.exports = { checkSite, fixSite, list, get, byName, create, update, remove, listRedirects, addRedirect, deleteRedirect, TYPES, resolveDocRoot, redact };

@@ -1,4 +1,6 @@
 'use strict';
+const path = require('path');
+const fs = require('fs');
 // Node.js / Python apps and Laravel queue workers as systemd services running under the account's Linux user.
 const db = require('../db');
 const config = require('../config');
@@ -143,6 +145,121 @@ async function installDeps(d, log) {
   }
 }
 
+// Set up or repair an uploaded Laravel app (runs as the account user, idempotent):
+// storage folders a zip leaves out, composer packages, .env + APP_KEY, APP_URL off localhost, the JS/CSS build
+// (Vite or Mix), storage link, caches made on another computer, a database check, then a test request.
+// Never runs migrations or touches the database: it reports what is left to do.
+async function laravelSetup(d, log = () => {}) {
+  const user = userOf(d);
+  const lu = user.linux_user;
+  const app = (d.app_root || String(d.doc_root || '').replace(/\/public$/, '')).replace(/\/+$/, '');
+  const php = `/usr/bin/php${d.php_version}`;
+  const has = (p) => fs.existsSync(path.join(app, p));
+  const home = require('./accounts').home(lu);
+  const as = (cmd, args, extra = {}) => runAs(lu, cmd, args, { cwd: app, allowFail: true, log, timeout: 1800000, ...extra,
+    env: { npm_config_cache: `${home}/.npm`, npm_config_update_notifier: 'false', COMPOSER_HOME: `${home}/.composer`, ...(extra.env || {}) } });
+  // the first real message in artisan/composer output ("In Foo.php line 12:" headers and blank lines skipped)
+  const firstError = (out) => {
+    const sql = String(out).match(/SQLSTATE\[[^\]]+\][^\n]*/);
+    if (sql) return sql[0].trim();
+    const lines = String(out).split('\n').map((l) => l.trim()).filter((l) => l && !/^In \S+ line \d+:$/.test(l) && !/^[-=]+$/.test(l));
+    return (lines.find((l) => /error|exception|not found|does not exist|denied|refused|unknown|failed|missing/i.test(l)) || lines[0] || '').slice(0, 220);
+  };
+  const quiet = (cmd, args) => as(cmd, args, { log: undefined, timeout: 120000 });
+  if (!has('artisan')) bad(`No Laravel app (artisan file) in ${app}`);
+  log(`Laravel app in ${app} · PHP ${d.php_version}`);
+  const todo = [];
+
+  await quiet('mkdir', ['-p', 'storage/app/public', 'storage/framework/cache/data', 'storage/framework/sessions', 'storage/framework/views', 'storage/logs', 'bootstrap/cache']);
+  log('✔ storage/ and bootstrap/cache folders in place');
+  // Cached config/routes/package lists made on another computer point at its paths and packages and stop
+  // every artisan command from starting ("Class \"view\" does not exist" and similar). Laravel rebuilds them itself.
+  const stale = (await quiet('find', ['bootstrap/cache', '-maxdepth', '1', '-name', '*.php', '-print', '-delete'])).stdout || '';
+  if (stale.trim()) log(`✔ Removed cached files copied from another computer: ${stale.trim().split('\n').map((f) => path.basename(f)).join(', ')}`);
+
+  if (has('vendor/autoload.php')) log('✔ PHP packages present (vendor/)');
+  else if (!has('composer.json')) { log('! No vendor/ folder and no composer.json'); todo.push('Upload the vendor folder (or composer.json) of the app'); }
+  else {
+    log('→ Installing PHP packages: composer install (a few minutes)…');
+    const composer = fs.existsSync('/usr/local/bin/composer') ? '/usr/local/bin/composer' : '/usr/bin/composer';
+    const r = await as(php, [composer, 'install', '--no-dev', '--optimize-autoloader', '--no-interaction', '--no-progress']);
+    if (r.code === 0) log('✔ PHP packages installed'); else { log('! composer install failed (see above)'); todo.push('Fix the composer install error above (often a missing PHP extension), then run this again'); }
+  }
+
+  if (!has('.env')) {
+    if (has('.env.example')) { await quiet('cp', ['.env.example', '.env']); log('✔ Created .env from .env.example'); todo.push('Put your database details in .env (DB_DATABASE, DB_USERNAME, DB_PASSWORD)'); }
+    else { log('! No .env file'); todo.push('Create the app\'s .env file'); }
+  } else log('✔ .env present');
+  const readEnv = () => { try { return fs.readFileSync(path.join(app, '.env'), 'utf8'); } catch (_) { return ''; } };
+  if (has('.env') && !/^APP_KEY=\S+/m.test(readEnv()) && has('vendor/autoload.php')) {
+    const r = await quiet(php, ['artisan', 'key:generate', '--force', '--no-interaction']);
+    log(r.code === 0 ? '✔ Generated APP_KEY' : `! Could not generate APP_KEY: ${firstError(`${r.stdout}\n${r.stderr}`)}`);
+  }
+  if (/^APP_URL=.*(localhost|127\.0\.0\.1)/m.test(readEnv())) {
+    const url = `${d.ssl ? 'https' : 'http'}://${d.domain}`;
+    await quiet('sed', ['-i', `s#^APP_URL=.*#APP_URL=${url}#`, '.env']);
+    log(`✔ APP_URL was localhost: set to ${url}`);
+  }
+
+  const vite = ['vite.config.js', 'vite.config.ts', 'vite.config.mjs', 'vite.config.mts'].some(has);
+  const mix = has('webpack.mix.js');
+  if (has('package.json') && (vite || mix)) {
+    const built = vite ? (has('public/build/manifest.json') || has('public/build/.vite/manifest.json')) : has('public/mix-manifest.json');
+    if (built) log(`✔ JS/CSS already built (${vite ? 'Vite' : 'Mix'})`);
+    else {
+      log(`→ Building JS/CSS with ${vite ? 'Vite' : 'Mix'}: npm install + build (a few minutes)…`);
+      let i = await as('npm', has('package-lock.json') ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund']);
+      if (i.code !== 0 && has('package-lock.json')) i = await as('npm', ['install', '--no-audit', '--no-fund']);
+      if (i.code !== 0) { log('→ Retrying with --legacy-peer-deps (packages that disagree about versions)…'); i = await as('npm', ['install', '--no-audit', '--no-fund', '--legacy-peer-deps']); }
+      let script = 'build';
+      if (!vite) { try { const s = JSON.parse(fs.readFileSync(path.join(app, 'package.json'), 'utf8')).scripts || {}; script = s.production ? 'production' : s.prod ? 'prod' : 'build'; } catch (_) {} }
+      const b = i.code === 0 ? await as('npm', ['run', script]) : { code: 1 };
+      if (b.code === 0) log('✔ JS/CSS built'); else { log('! The JS/CSS build failed (see above)'); todo.push('Fix the npm build error above, or upload the built public/build folder from your computer'); }
+    }
+  } else if (has('package.json')) log('✔ No Vite/Mix build needed');
+
+  if (has('vendor/autoload.php')) {
+    if (!has('public/storage')) { const r = await quiet(php, ['artisan', 'storage:link', '--no-interaction']); if (r.code === 0) log('✔ Linked public/storage'); }
+    const c = await quiet(php, ['artisan', 'optimize:clear', '--no-interaction']);
+    if (c.code === 0) log('✔ Cleared cached config/routes/views');
+    else {
+      // optimize:clear also empties the cache store, which needs the database on Laravel 11+; clear the file caches one by one
+      let n = 0;
+      for (const k of ['config:clear', 'route:clear', 'view:clear', 'event:clear']) if ((await quiet(php, ['artisan', k, '--no-interaction'])).code === 0) n++;
+      log(n ? '✔ Cleared cached config/routes/views (the cache store is cleared once the database works)' : `! Could not clear caches: ${firstError(`${c.stdout}\n${c.stderr}`)}`);
+    }
+    const m = await quiet(php, ['artisan', 'migrate:status', '--no-interaction']);
+    const mout = `${m.stdout || ''}\n${m.stderr || ''}`;
+    if (m.code !== 0) {
+      const why = firstError(mout);
+      if (/SQLSTATE|database|connection|could not find driver|Access denied|refused/i.test(mout)) {
+        log(`! Database not reachable${why ? `: ${why}` : ''}`);
+        todo.push('Create the database and its user in Databases, put them in .env (DB_HOST=127.0.0.1), then run "migrate --force" in Laravel → Artisan (or import your .sql in phpMyAdmin)');
+      } else { log(`! artisan could not start${why ? `: ${why}` : ''}`); todo.push(`Fix: ${why || 'the artisan error above'}`); }
+    } else {
+      const pending = (mout.match(/\bPending\b/g) || []).length;
+      log(pending ? `! Database connected; ${pending} migration(s) not run yet` : '✔ Database connected, migrations up to date');
+      if (pending) todo.push('Run "migrate --force" in Laravel → Artisan (or import your .sql in phpMyAdmin)');
+    }
+  }
+
+  await require('./accounts').fixPerms(user).catch(() => {});
+  const r = await run('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '--max-time', '30', '-H', `Host: ${d.domain}`, 'http://127.0.0.1/'], { allowFail: true });
+  const code = String(r.stdout || '').trim();
+  if (/^[23]/.test(code)) log(`✔ ${d.domain} answers (HTTP ${code})`);
+  else {
+    let err = '';
+    try {
+      const logs = fs.readdirSync(path.join(app, 'storage/logs')).filter((f) => f.endsWith('.log')).map((f) => path.join(app, 'storage/logs', f))
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
+      if (logs[0]) { const t = fs.readFileSync(logs[0], 'utf8').slice(-60000); const all = t.match(/\.(?:ERROR|CRITICAL|EMERGENCY): [^\n]{0,300}/g); if (all) err = all[all.length - 1].replace(/^\.\w+: /, '').replace(/ \{"(exception|userId)".*$/, '').slice(0, 260); }
+    } catch (_) {}
+    log(`! ${d.domain} answers HTTP ${code || 'nothing'}${err ? ` — Laravel says: ${err}` : ''}`);
+  }
+  if (todo.length) { log('\nStill to do:'); for (const t of todo) log(`  • ${t}`); }
+  return { code, todo };
+}
+
 // Laravel artisan runner (runs as the account user).
 async function artisan(d, argsLine) {
   const user = userOf(d);
@@ -154,4 +271,4 @@ async function artisan(d, argsLine) {
   return { code: r.code, output: (r.stdout + r.stderr).slice(-60000) };
 }
 
-module.exports = { writeUnit, control, status, logs, syncDomain, removeDomain, syncUser, installDeps, artisan, appUnit, queueUnit };
+module.exports = { writeUnit, control, status, logs, syncDomain, removeDomain, syncUser, installDeps, laravelSetup, artisan, appUnit, queueUnit };

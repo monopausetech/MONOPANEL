@@ -167,13 +167,13 @@ function siteBody(d, user, privacy, redirects) {
     L.push(`    location / {\n${proxyBlock(upstream, d)}\n    }`);
     L.push(`    location @mp_upstream {\n${proxyBlock(upstream, d)}\n    }`);
   } else if (isPhp) {
-    L.push('    index index.php index.html index.htm;');
+    L.push('    index index.php index.html index.htm default.html default.htm home.html home.htm;');
     L.push('    location / {\n        try_files $uri $uri/ /index.php?$query_string;\n    }');
     L.push(phpLocation(u, d.php_version));
     L.push('    location ~* \\.(?:css|js|mjs|jpg|jpeg|gif|png|webp|avif|svg|ico|woff2?|ttf|eot|mp4|webm)$ {\n        expires 7d;\n        access_log off;\n        try_files $uri /index.php?$query_string;\n    }');
     L.push('    location ~ /\\.(?!well-known) { deny all; }');
   } else {
-    L.push('    index index.html index.htm;');
+    L.push('    index index.html index.htm default.html default.htm home.html home.htm;');
     L.push('    location / {\n        try_files $uri $uri/ =404;\n    }');
     L.push('    location ~ /\\.(?!well-known) { deny all; }');
   }

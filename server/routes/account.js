@@ -64,6 +64,18 @@ r.get('/domains/:id', ar(async (req, res) => {
   res.json({ ...domains.redact(d), status: await apps.status(d), aliases: db.prepare(`SELECT id, domain FROM domains WHERE parent_id = ? AND kind = 'alias'`).all(d.id),
     webhook: d.git_token ? `/hooks/git/${d.id}/${d.git_token}` : null, defaultScripts: git.DEFAULT_SCRIPTS });
 }));
+r.get('/domains/:id/site-check', ar(async (req, res) => res.json(await domains.checkSite(U(req), domains.get(U(req), req.params.id)))));
+r.post('/domains/:id/site-fix', ar(async (req, res) => {
+  const user = U(req); const d = domains.get(user, req.params.id);
+  log(req, 'domain.site_fix', d.domain);
+  res.json({ jobId: jobs.create({ userId: d.user_id, type: 'site-fix', title: `Fix site: ${d.domain}` }, ({ log: l }) => domains.fixSite(user, d, { log: l })) });
+}));
+r.post('/domains/:id/laravel-setup', ar(async (req, res) => {
+  const d = domains.get(U(req), req.params.id);
+  if (d.type !== 'laravel') bad('This domain is not a Laravel site');
+  log(req, 'domain.laravel_setup', d.domain);
+  res.json({ jobId: jobs.create({ userId: d.user_id, type: 'laravel-setup', title: `Set up Laravel: ${d.domain}` }, ({ log: l }) => apps.laravelSetup(d, l)) });
+}));
 r.put('/domains/:id', ar(async (req, res) => {
   const d = await domains.update(U(req), domains.get(U(req), req.params.id), req.body);
   log(req, 'domain.update', d.domain); res.json(domains.redact(d));
